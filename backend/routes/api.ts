@@ -19,6 +19,7 @@ import { planStory } from '../pipeline/story'
 import { allVoices, createCloneVoice, deleteCloneVoice, edgeVoices } from '../pipeline/voices'
 import { previewVoice } from '../pipeline/tts'
 import { cudaInfo, engineStatus, hasNvidia } from '../pipeline/pysetup'
+import { addFont, listFonts, removeFont } from '../lib/fonts'
 
 export async function apiRoutes(app: FastifyInstance) {
   await app.register(websocket)
@@ -112,6 +113,22 @@ export async function apiRoutes(app: FastifyInstance) {
     const path = await previewVoice({ ...req.body, outDir: join(cacheDir, 'preview') })
     allowFile(path)
     return { path }
+  })
+
+  // fonts (captions + text on the video): bundled Khmer fonts + the user's own
+  app.get('/fonts', async () => ({ fonts: listFonts().map((f) => (allowFile(f.path), f)) }))
+  app.post<{ Body: { path: string } }>('/fonts/add', async (req, reply) => {
+    try {
+      const f = addFont(String(req.body?.path ?? ''))
+      allowFile(f.path)
+      return f
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message })
+    }
+  })
+  app.post<{ Body: { family: string } }>('/fonts/remove', async (req) => {
+    removeFont(String(req.body?.family ?? ''))
+    return { ok: true }
   })
 
   // engines

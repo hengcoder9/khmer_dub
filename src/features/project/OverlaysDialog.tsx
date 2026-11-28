@@ -12,6 +12,8 @@ import { updateEpisode, useActiveEpisode, useProject } from '@/store/project'
 import { playerApi, useUi } from '@/store/ui'
 import { post } from '@/lib/api'
 import { notify } from '@/lib/pipeline'
+import { FontPicker } from '@/components/FontPicker'
+import { fontStack } from '@/lib/fonts'
 import { cn, formatTime } from '@/lib/utils'
 
 const fmt = (s: number) => formatTime(s).slice(s >= 3600 ? 0 : 3, 10)
@@ -37,6 +39,8 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
   const dir = useProject((s) => s.dir)
   const [tab, setTab] = useState<OverlayTab>(initialTab)
   const [text, setText] = useState('')
+  const [font, setFont] = useState('')
+  const capFont = useProject((s) => s.project?.settings.captions?.font)
   const [busy, setBusy] = useState<string | null>(null)
   if (!ep) return null
   const list = ep.overlays ?? []
@@ -77,14 +81,14 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
   }
   const addText = (style: TextStyleId) => {
     const value = text.trim() || t('ov.sample', 'Your text')
-    place({ ...base(), kind: 'text', text: value, style, x: 0.5, y: 0.2, size: 0.08 })
+    place({ ...base(), kind: 'text', text: value, style, x: 0.5, y: 0.2, size: 0.08, ...(font ? { font } : {}) })
   }
 
   const rowFor = (o: Overlay) => (
     <div key={o.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
       {o.kind === 'sticker' ? <Smile className="size-4 text-primary" /> : <Type className="size-4 text-primary" />}
       {o.kind === 'text' ? (
-        <textarea rows={1} className="min-h-7 w-48 resize-y rounded border bg-background px-1.5 py-0.5 text-sm font-hanuman" value={o.text} onChange={(e) => patch(o.id, { text: e.target.value })} />
+        <textarea rows={1} className="min-h-7 w-48 resize-y rounded border bg-background px-1.5 py-0.5 text-sm" style={{ fontFamily: fontStack(o.font || capFont) }} value={o.text} onChange={(e) => patch(o.id, { text: e.target.value })} />
       ) : (
         <span className="w-40 truncate text-sm" title={o.path}>{o.name}</span>
       )}
@@ -105,11 +109,14 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
         ))}
       </select>
       {o.kind === 'text' && (
+        <>
+        <FontPicker className="h-7 w-36 text-xs" value={o.font} onChange={(f) => patch(o.id, { font: f || undefined })} placeholder={t('font.sameAsCaptions', 'Same as captions')} />
         <select className="h-7 rounded border bg-background px-1 text-xs" value={o.style} onChange={(e) => patch(o.id, { style: e.target.value as TextStyleId })}>
           {TEXT_STYLE_IDS.map((id) => (
             <option key={id} value={id}>{t(`ov.s.${id}`, TEXT_STYLES[id].name)}</option>
           ))}
         </select>
+        </>
       )}
       <Slider className="w-24" label="" min={0.2} max={1} step={0.05} value={o.opacity} onChange={(v) => patch(o.id, { opacity: v })} format={(v) => `${Math.round(v * 100)}%`} />
       <div className="flex-1" />
@@ -187,11 +194,14 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
 
         {tab === 'text' && (
           <div className="flex flex-col gap-3 pt-3">
-            <Input className="font-hanuman text-base" placeholder={t('ov.textPh', 'Type your text (Khmer or English)…')} value={text} onChange={(e) => setText(e.target.value)} />
+            <div className="flex gap-2">
+              <Input className="flex-1 text-base" style={{ fontFamily: fontStack(font || capFont) }} placeholder={t('ov.textPh', 'Type your text (Khmer or English)…')} value={text} onChange={(e) => setText(e.target.value)} />
+              <FontPicker className="w-52" value={font} onChange={setFont} placeholder={t('font.sameAsCaptions', 'Same as captions')} />
+            </div>
             <div className="grid grid-cols-4 gap-2">
               {TEXT_STYLE_IDS.map((id) => (
                 <button key={id} onClick={() => addText(id)} className="flex flex-col items-center gap-1 overflow-hidden rounded-xl border bg-neutral-800 p-3 transition hover:-translate-y-0.5 hover:border-primary/60" title={TEXT_STYLES[id].name}>
-                  <span className="max-w-full truncate font-hanuman" style={textCss(TEXT_STYLES[id], 22) as React.CSSProperties}>
+                  <span className="max-w-full truncate" style={{ ...(textCss(TEXT_STYLES[id], 22) as React.CSSProperties), fontFamily: fontStack(font || capFont) }}>
                     {text.trim() || 'ART ក'}
                   </span>
                   <span className="text-[10px] text-neutral-400">{t(`ov.s.${id}`, TEXT_STYLES[id].name)}</span>

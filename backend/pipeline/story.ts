@@ -9,7 +9,7 @@ import type { Provider } from '../lib/keys'
 import type { JobCtx } from '../queue'
 import { llmJson } from '../lib/llm'
 import { probeMedia, runFfmpeg } from '../lib/ffmpeg'
-import { fontsDir } from '../lib/paths'
+import { copyFontsTo } from '../lib/fonts'
 import { toAss, withTitles } from '../../shared/captions'
 import { withWatermarkText, wmLogoPulse, wmOverlayXY } from '../../shared/watermark'
 import { serializeSrt } from '../../shared/srt'
@@ -103,7 +103,7 @@ export async function renderStory(p: StoryPayload, ctx: JobCtx): Promise<{ files
   const work = join(p.outDir, `_story_tmp_${Date.now().toString(36)}`)
   mkdirSync(join(work, 'fonts'), { recursive: true })
   try {
-    if (existsSync(fontsDir)) for (const f of readdirSync(fontsDir)) if (/\.(ttf|otf)$/i.test(f)) copyFileSync(join(fontsDir, f), join(work, 'fonts', f))
+    copyFontsTo(join(work, 'fonts')) // app fonts + the user's own
 
     // 1) voices → scene lengths → padded scene audio
     const durs: number[] = []

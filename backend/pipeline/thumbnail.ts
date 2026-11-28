@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import type { JobCtx } from '../queue'
 import { keyPool } from '../lib/keys'
 import { runFfmpeg } from '../lib/ffmpeg'
-import { fontsDir } from '../lib/paths'
+import { copyFontsTo } from '../lib/fonts'
 import { assColor } from '../../shared/captions'
 import { ffFail } from './extract'
 import { httpJson } from './genvideo'
@@ -206,7 +206,7 @@ export async function makeThumbnails(p: ThumbPayload, ctx: JobCtx): Promise<{ fi
   const { w, h } = thumbSize(p.aspect)
   const work = join(tmpdir(), `kd-thumb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
   mkdirSync(join(work, 'fonts'), { recursive: true })
-  if (existsSync(fontsDir)) for (const f of readdirSync(fontsDir)) if (/\.(ttf|otf)$/i.test(f)) copyFileSync(join(fontsDir, f), join(work, 'fonts', f))
+  copyFontsTo(join(work, 'fonts')) // app fonts + the user's own
   try {
     // 1) pictures from the video
     ctx.progress(3, 'Taking pictures from the video')

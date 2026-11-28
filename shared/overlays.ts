@@ -147,8 +147,21 @@ export function textOverlayAss(items: Array<TextOverlay & { windows: Array<{ sta
 export function withOverlayText(ass: string, add: { styles: string[]; events: string[] }): string {
   if (!add.events.length) return ass
   const lines = ass.split('\n')
-  const at = lines.findIndex((l) => l.startsWith('Style: '))
-  lines.splice(at >= 0 ? at + 1 : lines.length, 0, ...add.styles)
+  // after the first style; with no style yet, after the styles section's Format line (styles below
+  // [Events] are ignored by libass: every text would lose its font and look)
+  let at = lines.findIndex((l) => l.startsWith('Style: '))
+  if (at < 0) {
+    const sec = lines.findIndex((l) => /^\[V4\+? Styles\]/i.test(l.trim()))
+    at = sec < 0 ? -1 : lines.findIndex((l, i) => i > sec && l.startsWith('Format:'))
+    if (at < 0) {
+      // no styles section at all: add one before [Events]
+      const ev = lines.findIndex((l) => l.trim() === '[Events]')
+      const head = ['[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding']
+      lines.splice(ev < 0 ? lines.length : ev, 0, ...head, ...add.styles, '')
+      return lines.join('\n').replace(/\n*$/, '\n') + add.events.join('\n') + '\n'
+    }
+  }
+  lines.splice(at + 1, 0, ...add.styles)
   return lines.join('\n').replace(/\n*$/, '\n') + add.events.join('\n') + '\n'
 }
 

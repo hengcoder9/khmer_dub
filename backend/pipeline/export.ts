@@ -12,7 +12,7 @@ import { runFfmpeg, runFfprobe, probeMedia } from '../lib/ffmpeg'
 import { cuesForPart, partName, partRanges, planParts } from '../../shared/split'
 import { metaText, type UploadMeta } from './aicreate'
 import { detectEncoder } from '../lib/checks'
-import { fontsDir } from '../lib/paths'
+import { copyFontsTo } from '../lib/fonts'
 import { ffFail } from './extract'
 import type { JobCtx } from '../queue'
 
@@ -261,7 +261,7 @@ export async function exportEpisode(p: ExportPayload, ctx: JobCtx): Promise<{ fi
   const work = join(p.epDir, 'render_tmp')
   try { rmSync(work, { recursive: true, force: true }) } catch {}
   mkdirSync(join(work, 'fonts'), { recursive: true })
-  if (existsSync(fontsDir)) for (const f of readdirSync(fontsDir)) if (/\.(ttf|otf)$/i.test(f)) copyFileSync(join(fontsDir, f), join(work, 'fonts', f))
+  copyFontsTo(join(work, 'fonts')) // app fonts + the user's own
   // what gets burned: the captions (if on) and the hook (if any)
   const capAss = p.burn ? ass : toAss([], p.captions, size.w, size.h, p.captionLang)
   const withH = hook ? withHook(capAss, hook, p.captions.font, size.w, size.h) : capAss

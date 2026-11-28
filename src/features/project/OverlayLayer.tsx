@@ -5,7 +5,9 @@ import type { Overlay } from '@shared/overlays'
 import { TEXT_STYLES, TEXT_STYLE_IDS, isVideo, textCss, type TextStyleId } from '@shared/overlays'
 import { uid } from '@shared/defaults'
 import { mediaUrl, post } from '@/lib/api'
-import { updateEpisode } from '@/store/project'
+import { updateEpisode, useProject } from '@/store/project'
+import { FontPicker } from '@/components/FontPicker'
+import { fontStack, loadFonts } from '@/lib/fonts'
 import { useUi } from '@/store/ui'
 import { cn, isTyping } from '@/lib/utils'
 
@@ -40,6 +42,7 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
   const [sel, setSel] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; w?: number; size?: number } | null>(null)
+  const capFont = useProject((s) => s.project?.settings.captions?.font)
   const active = overlays.filter((o) => time >= o.start && time < o.end)
   const selected = active.find((o) => o.id === sel) ?? null
 
@@ -55,6 +58,11 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
     updateEpisode(epId, (e) => ({ ...e, overlays: [...(e.overlays ?? []), copy] }))
     setSel(copy.id)
   }
+
+  // the app's / user's fonts, so the preview shows the chosen font
+  useEffect(() => {
+    void loadFonts()
+  }, [])
 
   useEffect(() => {
     if (!box.current) return
@@ -168,7 +176,7 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
             ) : editing === o.id ? (
               <TextEditor
                 text={o.text}
-                style={textCss(TEXT_STYLES[o.style] ?? TEXT_STYLES.classic, Math.max(6, h * (live as typeof o).size)) as React.CSSProperties}
+                style={{ ...(textCss(TEXT_STYLES[o.style] ?? TEXT_STYLES.classic, Math.max(6, h * (live as typeof o).size)) as React.CSSProperties), fontFamily: fontStack(o.font || capFont) }}
                 onDone={(v) => {
                   setEditing(null)
                   if (v === null) return
@@ -177,7 +185,7 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
                 }}
               />
             ) : (
-              <span className="whitespace-pre" style={textCss(TEXT_STYLES[o.style] ?? TEXT_STYLES.classic, Math.max(6, h * (live as typeof o).size)) as React.CSSProperties}>
+              <span className="whitespace-pre" style={{ ...(textCss(TEXT_STYLES[o.style] ?? TEXT_STYLES.classic, Math.max(6, h * (live as typeof o).size)) as React.CSSProperties), fontFamily: fontStack(o.font || capFont) }}>
                 {o.text}
               </span>
             )}
@@ -193,6 +201,7 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
                 o={o}
                 onEdit={() => setEditing(o.id)}
                 onStyle={(style) => save(o.id, { style })}
+                onFont={(font) => save(o.id, { font: font || undefined })}
                 onCopy={() => duplicate(o)}
                 onDelete={() => remove(o.id)}
                 below={live.y < 0.18}
@@ -206,7 +215,7 @@ export function OverlayLayer({ epId, overlays, time }: { epId: string; overlays:
 }
 
 /** The small bar over the selected sticker / text. */
-function ItemBar({ o, onEdit, onStyle, onCopy, onDelete, below }: { o: Overlay; onEdit: () => void; onStyle: (s: TextStyleId) => void; onCopy: () => void; onDelete: () => void; below: boolean }) {
+function ItemBar({ o, onEdit, onStyle, onFont, onCopy, onDelete, below }: { o: Overlay; onEdit: () => void; onStyle: (s: TextStyleId) => void; onFont: (f: string) => void; onCopy: () => void; onDelete: () => void; below: boolean }) {
   const { t } = useTranslation()
   const btn = 'grid size-7 place-items-center rounded-md text-white/90 hover:bg-white/15 hover:text-white'
   const stop = (e: React.PointerEvent | React.MouseEvent) => e.stopPropagation()
@@ -233,6 +242,7 @@ function ItemBar({ o, onEdit, onStyle, onCopy, onDelete, below }: { o: Overlay; 
               </option>
             ))}
           </select>
+          <FontPicker compact value={o.font} onChange={onFont} placeholder={t('font.default', 'Default')} />
         </>
       )}
       <button className={btn} title={t('ov.duplicate', 'Duplicate (Ctrl+D)')} onClick={onCopy}>

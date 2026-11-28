@@ -3,10 +3,10 @@ import type { CaptionMode, CaptionStyle } from '@shared/types'
 import { CAPTION_PRESETS } from '@shared/captions'
 import { Select, Slider, Switch, Toggle } from '@/components/ui/controls'
 import { mutate, useProject } from '@/store/project'
+import { FontPicker } from '@/components/FontPicker'
 import { cn } from '@/lib/utils'
 import { setBurnSubtitles } from '@/features/player/burn'
 
-const FONTS = ['Kantumruy Pro', 'Hanuman', 'Khmer UI', 'Leelawadee UI', 'Arial', 'Segoe UI', 'Impact', 'Tahoma']
 
 const PRESET_LABEL: Record<string, string> = {
   classic: 'Classic',
@@ -90,7 +90,7 @@ export function CaptionStyleEditor() {
         ))}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Select className="w-full" value={style.font} onChange={(v) => set({ font: v }, true)} options={FONTS.map((f) => ({ value: f, label: f }))} />
+        <FontPicker value={style.font} onChange={(v) => set({ font: v || 'Kantumruy Pro' }, true)} />
         <div className="flex items-center gap-1">
           {(['top', 'middle', 'bottom'] as const).map((p) => (
             <Toggle key={p} on={style.position === p} onClick={() => set({ position: p }, true)}>
