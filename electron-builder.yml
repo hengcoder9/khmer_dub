@@ -41,3 +41,6 @@ publish:
   owner: hengcoder9
   repo: khmer_dub
   releaseType: release
+
+# no native modules need rebuilding (bufferutil / utf-8-validate ship N-API prebuilds that work in Electron)
+npmRebuild: false
