@@ -6,6 +6,7 @@ require __DIR__ . '/../lib/bootstrap.php';
 require __DIR__ . '/../lib/payments.php';
 require __DIR__ . '/../lib/keys.php';
 require __DIR__ . '/../lib/social.php';
+require __DIR__ . '/../lib/share.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $route = trim((string)($_GET['r'] ?? ''), '/');
@@ -43,6 +44,7 @@ function login_session(array $u, string $device, string $via = 'email'): string
 
 try {
     social_migrate();
+    share_migrate();
     switch ("$method $route") {
         // ───────── public ─────────
         case 'GET health':
@@ -106,6 +108,39 @@ try {
 
         case 'GET auth/telegram/callback':
             telegram_callback();
+
+        // ───────── share: connected YouTube / Facebook / TikTok accounts (see lib/share.php) ─────────
+        case 'GET share/status':
+            json_out(share_status((int)auth_user()['id']));
+
+        case 'POST share/connect/start':
+            json_out(share_start((int)auth_user()['id'], str_in('platform', 12)));
+
+        case 'POST share/connect/poll':
+            json_out(share_poll((int)auth_user()['id'], str_in('state', 64)));
+
+        case 'GET share/web':
+            share_web();
+
+        case 'GET share/callback/youtube':
+            share_callback('youtube');
+
+        case 'GET share/callback/facebook':
+            share_callback('facebook');
+
+        case 'GET share/callback/tiktok':
+            share_callback('tiktok');
+
+        case 'POST share/token':
+            $p = str_in('platform', 12);
+            if (!in_array($p, SHARE_PLATFORMS, true)) fail('Unknown platform');
+            json_out(share_token((int)auth_user()['id'], $p, str_in('pageId', 40, false)));
+
+        case 'POST share/disconnect':
+            $p = str_in('platform', 12);
+            if (!in_array($p, SHARE_PLATFORMS, true)) fail('Unknown platform');
+            share_disconnect((int)auth_user()['id'], $p);
+            json_out(['ok' => true, 'status' => share_status((int)auth_user()['id'])]);
 
         case 'POST auth/logout':
             $u = auth_user();
@@ -422,6 +457,24 @@ try {
                 'telegramDomain' => $host,
                 'methods' => auth_methods(),
             ];
+            $fb = facebook_creds();
+            $tt = tiktok_creds();
+            $tga = tg_app_creds();
+            $out['sharing'] = [
+                'youtubeEnabled' => setting('youtube_enabled', '0') === '1',
+                'youtubeRedirect' => share_redirect('youtube'),
+                'googleReady' => $g['id'] !== '' && $g['secret'] !== '',
+                'facebookAppId' => $fb['id'],
+                'facebookSecretSet' => $fb['secret'] !== '',
+                'facebookRedirect' => share_redirect('facebook'),
+                'facebookDomain' => $host,
+                'tiktokClientKey' => $tt['key'],
+                'tiktokSecretSet' => $tt['secret'] !== '',
+                'tiktokRedirect' => share_redirect('tiktok'),
+                'telegramApiId' => $tga['apiId'] ?: '',
+                'telegramHashSet' => $tga['apiHash'] !== '',
+                'configured' => share_configured(),
+            ];
             // never send the secret — only whether it is set and its last 4 characters
             $out['anajakpay'] = [
                 'apiKey' => (string)($ap['api_key'] ?? ''),
@@ -502,9 +555,53 @@ try {
                 set_setting('telegram_bot_username', '');
                 set_setting('telegram_bot_token', '');
             }
+            // sharing (YouTube uses the Google client above; secrets write-only + encrypted)
+            if (array_key_exists('youtube_enabled', $b)) set_setting('youtube_enabled', $b['youtube_enabled'] ? '1' : '0');
+            if (array_key_exists('facebook_app_id', $b)) {
+                $v = $pick((string)$b['facebook_app_id'], '/\d{8,20}/');
+                if ($v !== '' && !preg_match('/^\d{8,20}$/', $v)) fail('Facebook App ID is a number (App settings → Basic)');
+                set_setting('facebook_app_id', $v);
+            }
+            if (trim((string)($b['facebook_app_secret'] ?? '')) !== '') {
+                $v = $pick((string)$b['facebook_app_secret'], '/[a-f0-9]{32}/');
+                if (!preg_match('/^[a-f0-9]{32}$/', $v)) fail('Facebook App secret is 32 letters/digits (App settings → Basic → Show)');
+                set_setting('facebook_app_secret', key_encrypt($v));
+            }
+            if (!empty($b['facebook_clear'])) {
+                set_setting('facebook_app_id', '');
+                set_setting('facebook_app_secret', '');
+            }
+            if (array_key_exists('tiktok_client_key', $b)) {
+                $v = trim((string)$b['tiktok_client_key']);
+                if ($v !== '' && !preg_match('/^\w{8,64}$/', $v)) fail('TikTok client key looks wrong');
+                set_setting('tiktok_client_key', $v);
+            }
+            if (trim((string)($b['tiktok_client_secret'] ?? '')) !== '') {
+                $v = trim((string)$b['tiktok_client_secret']);
+                if (!preg_match('/^[\w-]{16,128}$/', $v)) fail('TikTok client secret looks wrong');
+                set_setting('tiktok_client_secret', key_encrypt($v));
+            }
+            if (!empty($b['tiktok_clear'])) {
+                set_setting('tiktok_client_key', '');
+                set_setting('tiktok_client_secret', '');
+            }
+            if (array_key_exists('telegram_api_id', $b)) {
+                $v = trim((string)$b['telegram_api_id']);
+                if ($v !== '' && !preg_match('/^\d{3,12}$/', $v)) fail('Telegram api_id is a number (my.telegram.org → API development tools)');
+                set_setting('telegram_api_id', $v);
+            }
+            if (trim((string)($b['telegram_api_hash'] ?? '')) !== '') {
+                $v = $pick((string)$b['telegram_api_hash'], '/[a-f0-9]{32}/');
+                if (!preg_match('/^[a-f0-9]{32}$/', $v)) fail('Telegram api_hash is 32 letters/digits (my.telegram.org → API development tools)');
+                set_setting('telegram_api_hash', key_encrypt($v));
+            }
+            if (!empty($b['telegram_api_clear'])) {
+                set_setting('telegram_api_id', '');
+                set_setting('telegram_api_hash', '');
+            }
             if (!empty($b['anajakpay_secret_clear'])) set_setting('anajakpay_secret', '');
             foreach ($allowed as $k => $clean) if (array_key_exists($k, $b)) set_setting($k, $clean($b[$k]));
-            $logged = array_diff_key($b, ['manual_qr_image' => 1, 'anajakpay_secret' => 1, 'google_client_secret' => 1, 'telegram_bot_token' => 1]);
+            $logged = array_diff_key($b, ['manual_qr_image' => 1, 'anajakpay_secret' => 1, 'google_client_secret' => 1, 'telegram_bot_token' => 1, 'facebook_app_secret' => 1, 'tiktok_client_secret' => 1, 'telegram_api_hash' => 1]);
             if (isset($b['anajakpay_secret'])) $logged['anajakpay_secret'] = '(changed)';
             audit((int)$admin['id'], 'admin.settings', '', $logged);
             json_out(['ok' => true]);

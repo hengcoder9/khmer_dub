@@ -12,11 +12,13 @@ interface UiState {
   zoom: number // px per second on the timeline
   previewEdit: boolean
   settings: SectionId | null
-  dialog: null | 'export' | 'automate' | 'newProject' | 'find' | 'clone' | 'link' | 'source' | 'watermark' | 'gateway' | 'account' | 'readscreen' | 'subcover' | 'ads' | 'effects' | 'overlays' | 'copyright'
+  dialog: null | 'export' | 'automate' | 'newProject' | 'find' | 'clone' | 'link' | 'source' | 'watermark' | 'gateway' | 'account' | 'readscreen' | 'subcover' | 'ads' | 'effects' | 'overlays' | 'copyright' | 'share'
   editingId: string | null
   intent: HomeIntent | null
   /** which tab the Stickers & text window opens on */
   overlayTab: 'stickers' | 'text' | 'list'
+  /** videos the Share window offers (just exported) */
+  shareFiles: string[]
   set: (p: Partial<Omit<UiState, 'set'>>) => void
 }
 
@@ -31,6 +33,7 @@ export const useUi = create<UiState>()((set) => ({
   editingId: null,
   intent: null,
   overlayTab: 'stickers',
+  shareFiles: [],
   set: (p) => set(p)
 }))
 

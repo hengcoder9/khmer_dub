@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useUi } from '@/store/ui'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, FolderOpen, Loader2, Play, ShieldAlert } from 'lucide-react'
+import { CheckCircle2, FolderOpen, Loader2, Play, Share2, ShieldAlert } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox, Field, Input, Progress, Select } from '@/components/ui/controls'
@@ -195,6 +195,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div className="flex flex-col gap-1 rounded-md border border-success/40 bg-success/5 p-3 text-sm">
               <div className="flex items-center gap-2 font-medium text-success">
                 <CheckCircle2 className="size-4" /> {t('export.done', 'Export finished')}
+                {files.some((f) => f.endsWith('.mp4')) && (
+                  <Button size="sm" className="ml-auto" onClick={() => useUi.getState().set({ dialog: 'share', shareFiles: files })}>
+                    <Share2 /> {t('export.share', 'Share / post')}
+                  </Button>
+                )}
               </div>
               {files.map((f) => (
                 <div key={f} className="flex items-center gap-2 text-xs">

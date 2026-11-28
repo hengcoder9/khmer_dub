@@ -88,7 +88,7 @@ export class JobError extends Error {
 }
 
 /** Queue a backend job and resolve with its result when it finishes (rejects on error/cancel). */
-export async function runJob<T>(type: string, payload: unknown, episodeId?: string): Promise<T> {
+export async function runJob<T>(type: string, payload: unknown, episodeId?: string, onCreated?: (jobId: string) => void): Promise<T> {
   if (PAID_JOBS.has(type) && !hasAccess()) {
     useUi.getState().set({ dialog: 'account' })
     throw new AccessError(
@@ -100,6 +100,7 @@ export async function runJob<T>(type: string, payload: unknown, episodeId?: stri
   await connectEvents()
   const job = await api<JobInfo>('/jobs', { method: 'POST', body: JSON.stringify({ type, payload, episodeId }) })
   onJob(job)
+  onCreated?.(job.id)
   const done = await new Promise<JobInfo>((resolve) => {
     const cur = useJobs.getState().jobs[job.id]
     if (cur && FINISHED.includes(cur.status)) return resolve(cur)

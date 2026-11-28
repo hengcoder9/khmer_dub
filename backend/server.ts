@@ -6,6 +6,8 @@ import { healthRoutes } from './routes/health'
 import { mediaRoutes } from './routes/media'
 import { projectRoutes } from './routes/projects'
 import { apiRoutes } from './routes/api'
+import { shareRoutes } from './routes/share'
+import { onTelegramSession, setTelegramSession, telegramApp } from './lib/telegram'
 import { registerAllJobs } from './jobs'
 import { keyPool, type Provider } from './lib/keys'
 import { stopAllWorkers } from './lib/python'
@@ -22,6 +24,7 @@ function tokenOk(value: unknown): boolean {
 type ParentMsg =
   | { type: 'keys'; keys: Array<{ id: string; provider: Provider; key: string }> }
   | { type: 'shutdown' }
+  | { type: 'tgSession'; session?: string; apiId?: number; apiHash?: string }
 
 const parentPort = (process as unknown as {
   parentPort?: { postMessage(m: unknown): void; on(ev: 'message', cb: (e: { data: ParentMsg }) => void): void }
@@ -58,6 +61,7 @@ async function main() {
   await app.register(mediaRoutes)
   await app.register(projectRoutes)
   await app.register(apiRoutes)
+  await app.register(shareRoutes)
 
   // Hosting platforms inject PORT and route traffic from outside, so bind all interfaces there.
   // Desktop (no PORT): loopback only, random free port.
@@ -72,10 +76,13 @@ async function main() {
         const msg = (e && typeof e === 'object' && 'data' in e) ? (e as any).data : e
         if (msg?.type === 'keys' && Array.isArray(msg.keys)) keyPool.set(msg.keys)
         else if (msg?.type === 'shutdown') shutdown()
+        else if (msg?.type === 'tgSession') setTelegramSession(msg)
       } catch (err) {
         console.error('[backend message error]', err)
       }
     })
+    // a new / removed Telegram login goes to main, which keeps it encrypted
+    onTelegramSession((session) => parentPort.postMessage({ type: 'tgSession', session, ...(session ? telegramApp() : {}) }))
     parentPort.postMessage({ type: 'ready', port })
   } else {
     console.log(`KD_READY ${port}`) // standalone mode (tests / debugging)

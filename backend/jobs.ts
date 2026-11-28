@@ -19,6 +19,7 @@ import { detectCastVoices, type CastVoicePayload } from './pipeline/castvoice'
 import { listenForMusic, type CopyrightPayload } from './pipeline/copyright'
 import { renderStory, type StoryPayload } from './pipeline/story'
 import { getPeaks } from './lib/peaks'
+import { share, type SharePayload } from './pipeline/share'
 
 export function registerAllJobs() {
   registerJob<{ videoPath: string; epDir: string; durationSec: number }>('extract', {
@@ -61,6 +62,11 @@ export function registerAllJobs() {
     run: async (p, ctx) => ({
       silences: await detectSilences(p.path, { noiseDb: p.noiseDb, minDur: p.minDur, durationSec: p.durationSec, signal: ctx.signal })
     })
+  })
+  registerJob<SharePayload>('share', {
+    lane: 'net',
+    label: (p) => `Post to ${{ youtube: 'YouTube', facebook: 'Facebook', tiktok: 'TikTok', telegram: 'Telegram' }[p.platform]}`,
+    run: share
   })
   registerJob<{ path: string }>('peaks', { lane: 'cpu', label: () => 'Waveform', run: (p) => getPeaks(p.path) })
 }

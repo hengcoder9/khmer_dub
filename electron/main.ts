@@ -9,6 +9,7 @@ import { addKey, listKeys, plainKeys, removeKey, serverIdOf } from './keystore'
 import { forgetKey, syncKeys } from './keysync'
 import { checkForUpdates, downloadUpdate, initUpdater, installUpdate } from './updater'
 import { accountCall, accountState, openAdminPanel, openPayUrl, setAccountServer, signOutLocal } from './account'
+import { loadTelegram, saveTelegram } from './telegramstore'
 
 let win: BrowserWindow | null = null
 let backend: UtilityProcess | null = null
@@ -40,10 +41,13 @@ function startBackend(): void {
   const child = utilityProcess.fork(join(__dirname, 'server.js'), [], { serviceName: `${APP_NAME} Backend`, stdio: 'pipe', env })
   child.stdout?.on('data', (d) => process.stdout.write(`[backend] ${d}`))
   child.stderr?.on('data', (d) => process.stderr.write(`[backend] ${d}`))
-  child.on('message', (msg: { type?: string; port?: number }) => {
+  child.on('message', (msg: { type?: string; port?: number; session?: string | null; apiId?: number; apiHash?: string }) => {
+    if (msg?.type === 'tgSession') saveTelegram(msg)
     if (msg?.type === 'ready' && msg.port) {
       backendInfo = { port: msg.port, token }
       pushKeys()
+      const tg = loadTelegram()
+      if (tg) child.postMessage({ type: 'tgSession', ...tg })
       waiters.splice(0).forEach((resolve) => resolve(backendInfo!))
     }
   })

@@ -59,7 +59,7 @@ export function signOutLocal(): AccountState {
 }
 
 // renderer may call these routes only (never the admin API)
-const ALLOWED = /^(health|plans|me|me\/history|redeem|auth\/(login|register|logout|password|methods|ext\/start|ext\/poll)|pay\/(create|status|cancel))(\?[\w=&.-]*)?$/
+const ALLOWED = /^(health|plans|me|me\/history|redeem|auth\/(login|register|logout|password|methods|ext\/start|ext\/poll)|pay\/(create|status|cancel)|share\/(status|connect\/start|connect\/poll|token|disconnect))(\?[\w=&.-]*)?$/
 
 /** Call the account server as the signed-in user. Stores the session on login/register, clears it on 401. */
 export async function accountCall(path: string, body?: unknown, trusted = false): Promise<unknown> {

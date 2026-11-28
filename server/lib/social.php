@@ -152,10 +152,11 @@ function http_post_form(string $url, array $data): array
     return [$code, json_decode($txt, true) ?: []];
 }
 
-function http_get_json(string $url): array
+function http_get_json(string $url, string $bearer = ''): array
 {
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+    if ($bearer !== '') curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $bearer]);
     $txt = (string)curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);

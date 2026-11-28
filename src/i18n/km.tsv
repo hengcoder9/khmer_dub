@@ -1254,3 +1254,62 @@ rs.rGemini	ល្អបំផុតសម្រាប់ភាសាភាគច
 rs.rClaude	អានបានត្រឹមត្រូវខ្លាំង។ ប្រើសោ Claude របស់អ្នក (Gemini ជំនួស បើគណនី Claude មានបញ្ហា)។
 rs.rCodecraft	ប្រើសោ CodeCraft របស់អ្នក (Gemini ជំនួស បើគណនី CodeCraft មានបញ្ហា)។
 rs.rOffline	គ្មានសោ គ្មានអ៊ីនធឺណិត ឥតគិតថ្លៃ។ អានភាសាចិន និងអង់គ្លេស។ ដំឡើងម្ដងក្នុង ការកំណត់ → ម៉ាស៊ីន។
+export.share	ចែករំលែក / បង្ហោះ
+tools.share	ចែករំលែក — បង្ហោះទៅ YouTube, Facebook, TikTok, Telegram
+tools.s.share	ចែករំលែក
+share.title	ចែករំលែកវីដេអូរបស់អ្នក
+share.sub	បង្ហោះផ្ទាល់ទៅឆានែលរបស់អ្នក។ វីដេអូទៅពីកុំព្យូទ័រនេះ ត្រង់ទៅវេទិកានីមួយៗ។
+share.video	វីដេអូ
+share.noVideo	ជ្រើសវីដេអូ…
+share.browse	រកមើល
+share.pickVideo	វីដេអូដែលត្រូវចែករំលែក
+share.pickThumb	រូបភាពគម្រប
+share.titleField	ចំណងជើង
+share.fromAi	ពីឯកសារ AI .txt
+share.desc	ការពិពណ៌នា
+share.tags	ហាសថេក
+share.ai	សរសេរដោយ AI
+share.thumb	រូបគម្រប (ស្រេចចិត្ត)
+share.signIn	ចូលគណនី ដើម្បីភ្ជាប់ YouTube, Facebook និង TikTok។
+share.public	សាធារណៈ
+share.unlisted	មិនចុះបញ្ជី
+share.private	ឯកជន
+share.aiLabel	ស្លាក៖ សំឡេង AI
+share.aiHint	ប្រាប់ YouTube ថាវីដេអូប្រើសំឡេងបង្កើតដោយ AI (តម្រូវសម្រាប់មាតិកា AI ដែលមើលទៅពិត)។
+share.fbAuto	ស្វ័យប្រវត្តិ (Reel បើបញ្ឈរ ≤ 90 វិ)
+share.fbVideo	វីដេអូ
+share.fbReel	Reel
+share.ttNote	ទៅប្រអប់សំបុត្រ TikTok របស់អ្នក — បញ្ចប់ការបង្ហោះក្នុងកម្មវិធី TikTok (ចំណងជើងត្រូវបានចម្លងឲ្យរួច)។
+share.reload	ផ្ទុកការជជែកឡើងវិញ
+share.posted	បានបង្ហោះ {{n}} ក្នុងចំណោម {{m}}
+share.howMany	បានជ្រើស {{n}}
+share.post	បង្ហោះទៅ {{list}}
+share.postNone	ភ្ជាប់វេទិកាមួយ ដើម្បីបង្ហោះ
+share.needTitle	សរសេរចំណងជើងជាមុនសិន
+share.connected	បានភ្ជាប់ {{p}}
+share.disconnectQ	ផ្ដាច់ {{p}}? អ្នកអាចភ្ជាប់វាម្ដងទៀតបានគ្រប់ពេល។
+share.copied	បានចម្លងចំណងជើង
+share.notSetUp	មិនទាន់បើក — បង្ហោះដោយខ្លួនឯងខាងក្រោម
+share.notConnected	មិនទាន់ភ្ជាប់
+share.disconnect	ផ្ដាច់
+share.connect	ភ្ជាប់
+share.copyCaption	ចម្លងចំណងជើង
+share.openSite	បើក
+share.waiting	បញ្ចប់ក្នុងកម្មវិធីរុករក រួចត្រឡប់មកវិញ។
+share.reopen	បើកម្ដងទៀត
+share.starting	កំពុងចាប់ផ្ដើម…
+share.done	បានបង្ហោះ
+share.view	មើល
+share.tryAgain	សាកម្ដងទៀត
+share.tgCodeApp	Telegram បានផ្ញើលេខកូដចូលទៅកម្មវិធី Telegram របស់អ្នក។ វាយវានៅទីនេះ៖
+share.tgCodeSms	Telegram បានផ្ញើលេខកូដចូលតាម SMS។ វាយវានៅទីនេះ៖
+share.tgPassword	គណនីរបស់អ្នកមានពាក្យសម្ងាត់ផ្ទៀងផ្ទាត់ ២ ជំហាន។
+share.next	បន្ទាប់
+share.tgPhone	លេខទូរស័ព្ទរបស់អ្នក ជាមួយលេខកូដប្រទេស៖
+share.sendCode	ផ្ញើលេខកូដ
+share.tgQr1	បើក Telegram លើទូរស័ព្ទរបស់អ្នក
+share.tgQr2	ការកំណត់ → ឧបករណ៍ → ភ្ជាប់ឧបករណ៍កុំព្យូទ័រ
+share.tgQr3	ស្កេនកូដនេះ
+share.useQr	ប្រើកូដ QR ជំនួសវិញ
+share.usePhone	ប្រើលេខទូរស័ព្ទជំនួសវិញ
+share.tgPrivacy	ការចូល Telegram របស់អ្នកនៅលើកុំព្យូទ័រនេះ (បានអ៊ិនគ្រីប)។ KhmerDub បង្ហោះតែវីដេអូដែលអ្នកជ្រើសប៉ុណ្ណោះ។

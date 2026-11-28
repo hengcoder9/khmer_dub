@@ -720,6 +720,7 @@ async function keys() {
 const SETTINGS_SECTIONS = [
   ['access', 'Access & trial', 'shield'],
   ['signin', 'Sign-in methods', 'user'],
+  ['sharing', 'Sharing (post videos)', 'external'],
   ['payments', 'Payments', 'wallet'],
   ['anajakpay', 'AnajakPay (ABA)', 'plug'],
   ['manual', 'Manual KHQR', 'qr']
@@ -730,6 +731,10 @@ async function settings(section) {
   const s = await api('admin/settings')
   const a = s.anajakpay || {}
   const si = s.signin || {}
+  const sh = s.sharing || {}
+  const shc = sh.configured || {}
+  const copyBox = (label, v) => `<label>${label}<div class="row center" style="flex-wrap:nowrap"><input class="mono" readonly value="${esc(v)}" /><button class="btn" type="button" data-copy="${esc(v)}">${icon('copy')} Copy</button></div></label>`
+  const onOff = (on, name) => `<span class="st ${on ? 'ok' : 'warn'}"><span class="dot ${on ? 'ok' : 'warn'}"></span>${name} ${on ? 'on' : 'off'}</span>`
   const local = /^https?:\/\/(localhost|127\.|192\.168\.|10\.)/i.test(a.webhookUrl || '')
   const saveRow = `<div class="foot-row"><button class="btn primary" data-save>Save configuration</button></div>`
   const pane = (id, ic, title, sub, body, extra = '') =>
@@ -779,6 +784,58 @@ async function settings(section) {
         </div>`,
         `<span class="st ${si.methods?.google ? 'ok' : 'warn'}"><span class="dot ${si.methods?.google ? 'ok' : 'warn'}"></span>Google ${si.methods?.google ? 'on' : 'off'}</span>
          <span class="st ${si.methods?.telegram ? 'ok' : 'warn'}"><span class="dot ${si.methods?.telegram ? 'ok' : 'warn'}"></span>Telegram ${si.methods?.telegram ? 'on' : 'off'}</span>`)}
+
+      ${pane('sharing', 'external', 'Sharing (post videos)', 'After an export, customers post the video straight to their own YouTube channel, Facebook Page, TikTok or Telegram. Videos go from their PC to the platform — never through this server.', `
+        <div><h4 class="sub-title">YouTube</h4><p class="muted" style="margin:2px 0 0">Uses the Google client from Sign-in methods.</p></div>
+        ${steps([
+          ['Turn on the YouTube API', 'Google Cloud Console (same project as the sign-in client) → APIs & Services → Library → "YouTube Data API v3" → Enable.'],
+          ['Add the scopes and the redirect URI', 'OAuth consent screen → Data access → Add scopes: youtube.upload and youtube.readonly. Credentials → your Web client → Authorized redirect URIs → add the address below.'],
+          ['Switch it on here', 'Until Google has audited the app, uploads arrive as Private (customers make them public in YouTube Studio) and Google shows an "unverified app" warning. Apply for the audit at support.google.com/youtube/contact/yt_api_form.']
+        ])}
+        <div class="grid2">${copyBox('Authorized redirect URI (add to the Google client)', sh.youtubeRedirect)}</div>
+        ${toggleRow('shYt', 'YouTube posting', sh.googleReady ? 'Customers can connect their YouTube channel.' : 'Set up the Google client under Sign-in methods first.', !!sh.youtubeEnabled)}
+        <hr class="sep-line" />
+        <div><h4 class="sub-title">Facebook Pages</h4><p class="muted" style="margin:2px 0 0">Facebook lets apps post videos to Pages only — not to personal profiles.</p></div>
+        ${steps([
+          ['Create a Meta app', 'developers.facebook.com → My Apps → Create app → "Other" → Business. Add the product "Facebook Login for Business" (or Facebook Login).'],
+          ['Paste the redirect URI and domain', 'Facebook Login → Settings → Valid OAuth Redirect URIs: the address below. App settings → Basic → App domains: the domain below, plus Privacy Policy URL and Terms URL.'],
+          ['Paste the App ID and secret here', 'While the app is in Development mode only you (and testers you add under App roles) can connect. To let every customer post, request pages_manage_posts, pages_read_engagement and pages_show_list in App Review and switch the app to Live.']
+        ])}
+        <div class="grid2">
+          ${copyBox('Valid OAuth Redirect URI', sh.facebookRedirect)}
+          ${copyBox('App domain', sh.facebookDomain)}
+          <label>App ID<input id="fbId" class="mono" value="${esc(sh.facebookAppId)}" placeholder="1234567890123456" autocomplete="off" /></label>
+          <label>App secret${pwField('fbSecret', sh.facebookSecretSet ? 'leave empty to keep the current secret' : '32 letters/digits')}<span class="hint">${sh.facebookSecretSet ? 'Set' : 'Not set'}</span></label>
+        </div>
+        <hr class="sep-line" />
+        <div><h4 class="sub-title">TikTok</h4><p class="muted" style="margin:2px 0 0">The video lands in the customer's TikTok inbox; they add the caption and post it in the TikTok app.</p></div>
+        ${steps([
+          ['Create a TikTok app', 'developers.tiktok.com → Manage apps → Connect an app. Add the products Login Kit and Content Posting API (scopes user.info.basic and video.upload).'],
+          ['Paste the redirect URI', 'Login Kit → Redirect URI (Web): the address below. Fill in the app details (icon, Terms and Privacy URLs) and submit it for review; before approval only accounts added under Sandbox → Target users can connect.'],
+          ['Paste the client key and secret here', 'Then Save.']
+        ])}
+        <div class="grid2">
+          ${copyBox('Redirect URI', sh.tiktokRedirect)}
+          <span></span>
+          <label>Client key<input id="ttKey" class="mono" value="${esc(sh.tiktokClientKey)}" placeholder="aw…" autocomplete="off" /></label>
+          <label>Client secret${pwField('ttSecret', sh.tiktokSecretSet ? 'leave empty to keep the current secret' : 'client secret')}<span class="hint">${sh.tiktokSecretSet ? 'Set' : 'Not set'}</span></label>
+        </div>
+        <hr class="sep-line" />
+        <div><h4 class="sub-title">Telegram</h4><p class="muted" style="margin:2px 0 0">Customers log in to their own Telegram inside the app (QR code or phone number) and post to any channel, group or chat — up to 2 GB. Their login stays on their PC.</p></div>
+        ${steps([
+          ['Get an api_id', 'Open my.telegram.org with your phone number → API development tools → create an application (any name, platform: Desktop).'],
+          ['Paste api_id and api_hash here', 'Then Save. This is the app identity for Telegram, shared by all customers.']
+        ])}
+        <div class="grid2">
+          <label>api_id<input id="tgApiId" class="mono" value="${esc(sh.telegramApiId)}" placeholder="1234567" autocomplete="off" /></label>
+          <label>api_hash${pwField('tgApiHash', sh.telegramHashSet ? 'leave empty to keep the current hash' : '32 letters/digits')}<span class="hint">${sh.telegramHashSet ? 'Set' : 'Not set'}</span></label>
+        </div>
+        <div class="row center">
+          ${shc.facebook ? '<button class="btn danger sm" id="fbClear" type="button">Turn off Facebook</button>' : ''}
+          ${shc.tiktok ? '<button class="btn danger sm" id="ttClear" type="button">Turn off TikTok</button>' : ''}
+          ${shc.telegram ? '<button class="btn danger sm" id="tgApiClear" type="button">Turn off Telegram</button>' : ''}
+        </div>`,
+        `${onOff(shc.youtube, 'YouTube')} ${onOff(shc.facebook, 'Facebook')} ${onOff(shc.tiktok, 'TikTok')} ${onOff(shc.telegram, 'Telegram')}`)}
 
       ${pane('payments', 'wallet', 'Payments', 'How customers pay for a plan.', `
         <div class="grid2">
@@ -861,6 +918,13 @@ async function settings(section) {
     if ($('#gSecret').value.trim()) body.google_client_secret = $('#gSecret').value.trim()
     body.telegram_bot_username = $('#tgBot').value.trim()
     if ($('#tgToken').value.trim()) body.telegram_bot_token = $('#tgToken').value.trim()
+    body.youtube_enabled = $('#shYt').checked
+    body.facebook_app_id = $('#fbId').value.trim()
+    if ($('#fbSecret').value.trim()) body.facebook_app_secret = $('#fbSecret').value.trim()
+    body.tiktok_client_key = $('#ttKey').value.trim()
+    if ($('#ttSecret').value.trim()) body.tiktok_client_secret = $('#ttSecret').value.trim()
+    body.telegram_api_id = $('#tgApiId').value.trim()
+    if ($('#tgApiHash').value.trim()) body.telegram_api_hash = $('#tgApiHash').value.trim()
     if (qr !== undefined) body.manual_qr_image = qr
     try {
       await api('admin/settings', body)
@@ -881,6 +945,14 @@ async function settings(section) {
   }
   $('#gClear') && ($('#gClear').onclick = off('google_clear', 'Google'))
   $('#tgClear') && ($('#tgClear').onclick = off('telegram_clear', 'Telegram'))
+  const offShare = (flag, what) => async () => {
+    if (!confirm(`Turn off posting to ${what}? Customers can no longer connect or post to ${what} until you add it again.`)) return
+    await api('admin/settings', { [flag]: true }).catch((e) => toast(e.message, true))
+    settings(sec)
+  }
+  $('#fbClear') && ($('#fbClear').onclick = offShare('facebook_clear', 'Facebook'))
+  $('#ttClear') && ($('#ttClear').onclick = offShare('tiktok_clear', 'TikTok'))
+  $('#tgApiClear') && ($('#tgApiClear').onclick = offShare('telegram_api_clear', 'Telegram'))
   $('#apCopy').onclick = () => navigator.clipboard?.writeText($('#apHook').value).then(() => toast('Webhook URL copied'))
   $('#apTest').onclick = async () => {
     const out = $('#apResult')
