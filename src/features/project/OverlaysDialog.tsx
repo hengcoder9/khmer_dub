@@ -40,6 +40,7 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
   const [busy, setBusy] = useState<string | null>(null)
   if (!ep) return null
   const list = ep.overlays ?? []
+  const texts = [...list].filter((o) => o.kind === 'text').sort((a, b) => a.start - b.start)
   const now = () => useUi.getState().time
   const save = (next: Overlay[]) => updateEpisode(ep.id, (e) => ({ ...e, overlays: next }))
   const patch = (id: string, p: Partial<Overlay>) => save(list.map((o) => (o.id === id ? ({ ...o, ...p } as Overlay) : o)))
@@ -78,6 +79,45 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
     const value = text.trim() || t('ov.sample', 'Your text')
     place({ ...base(), kind: 'text', text: value, style, x: 0.5, y: 0.2, size: 0.08 })
   }
+
+  const rowFor = (o: Overlay) => (
+    <div key={o.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
+      {o.kind === 'sticker' ? <Smile className="size-4 text-primary" /> : <Type className="size-4 text-primary" />}
+      {o.kind === 'text' ? (
+        <textarea rows={1} className="min-h-7 w-48 resize-y rounded border bg-background px-1.5 py-0.5 text-sm font-hanuman" value={o.text} onChange={(e) => patch(o.id, { text: e.target.value })} />
+      ) : (
+        <span className="w-40 truncate text-sm" title={o.path}>{o.name}</span>
+      )}
+      <button className="font-mono text-xs text-primary hover:underline" onClick={() => playerApi()?.seek(o.start)} title={t('ov.jump', 'Go there')}>
+        {fmt(o.start)}–{fmt(o.end)}
+      </button>
+      <button className="rounded px-1.5 py-0.5 text-[11px] hover:bg-accent" onClick={() => patch(o.id, { start: Math.min(now(), o.end - 0.2) })}>{t('ov.startHere', 'Start here')}</button>
+      <button className="rounded px-1.5 py-0.5 text-[11px] hover:bg-accent" onClick={() => patch(o.id, { end: Math.max(now(), o.start + 0.2) })}>{t('ov.endHere', 'End here')}</button>
+      <select className="h-7 rounded border bg-background px-1 text-xs" value={String(Math.round((o.end - o.start) * 10) / 10)} onChange={(e) => patch(o.id, { end: o.start + Number(e.target.value) })}>
+        {[1, 2, 3, 5, 8, 10, 15, 30, 60].map((d) => (
+          <option key={d} value={d}>{d} s</option>
+        ))}
+        {![1, 2, 3, 5, 8, 10, 15, 30, 60].includes(Math.round((o.end - o.start) * 10) / 10) && <option value={String(Math.round((o.end - o.start) * 10) / 10)}>{(o.end - o.start).toFixed(1)} s</option>}
+      </select>
+      <select className="h-7 rounded border bg-background px-1 text-xs" value={o.anim} onChange={(e) => patch(o.id, { anim: e.target.value as OverlayAnim })}>
+        {anims.map(([v, l]) => (
+          <option key={v} value={v}>{l}</option>
+        ))}
+      </select>
+      {o.kind === 'text' && (
+        <select className="h-7 rounded border bg-background px-1 text-xs" value={o.style} onChange={(e) => patch(o.id, { style: e.target.value as TextStyleId })}>
+          {TEXT_STYLE_IDS.map((id) => (
+            <option key={id} value={id}>{t(`ov.s.${id}`, TEXT_STYLES[id].name)}</option>
+          ))}
+        </select>
+      )}
+      <Slider className="w-24" label="" min={0.2} max={1} step={0.05} value={o.opacity} onChange={(v) => patch(o.id, { opacity: v })} format={(v) => `${Math.round(v * 100)}%`} />
+      <div className="flex-1" />
+      <button className="rounded p-1 hover:bg-accent" onClick={() => save(list.filter((x) => x.id !== o.id))} title={t('ov.remove', 'Remove')}>
+        <Trash2 className="size-3.5" />
+      </button>
+    </div>
+  )
 
   const groups: Array<[StickerArt['group'], string]> = [
     ['arrows', t('ov.gArrows', 'Arrows & highlights')],
@@ -158,50 +198,20 @@ export function OverlaysDialog({ onClose, initialTab = 'stickers' }: { onClose: 
                 </button>
               ))}
             </div>
+            {texts.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <div className="studio-label">{t('ov.yourTexts', 'Texts on this episode — edit or delete')}</div>
+                {texts.map(rowFor)}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">{t('ov.textTip', 'Tip: on the video, click a text to select it — double-click to type in it, Delete to remove it.')}</p>
           </div>
         )}
 
         {tab === 'list' && (
           <div className="flex flex-col gap-1.5 pt-3">
             {!list.length && <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">{t('ov.empty', 'Nothing yet — add a sticker or text.')}</div>}
-            {[...list].sort((a, b) => a.start - b.start).map((o) => (
-              <div key={o.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
-                {o.kind === 'sticker' ? <Smile className="size-4 text-primary" /> : <Type className="size-4 text-primary" />}
-                {o.kind === 'text' ? (
-                  <input className="h-7 w-40 rounded border bg-background px-1.5 text-sm font-hanuman" value={o.text} onChange={(e) => patch(o.id, { text: e.target.value })} />
-                ) : (
-                  <span className="w-40 truncate text-sm" title={o.path}>{o.name}</span>
-                )}
-                <button className="font-mono text-xs text-primary hover:underline" onClick={() => playerApi()?.seek(o.start)} title={t('ov.jump', 'Go there')}>
-                  {fmt(o.start)}–{fmt(o.end)}
-                </button>
-                <button className="rounded px-1.5 py-0.5 text-[11px] hover:bg-accent" onClick={() => patch(o.id, { start: Math.min(now(), o.end - 0.2) })}>{t('ov.startHere', 'Start here')}</button>
-                <button className="rounded px-1.5 py-0.5 text-[11px] hover:bg-accent" onClick={() => patch(o.id, { end: Math.max(now(), o.start + 0.2) })}>{t('ov.endHere', 'End here')}</button>
-                <select className="h-7 rounded border bg-background px-1 text-xs" value={String(Math.round((o.end - o.start) * 10) / 10)} onChange={(e) => patch(o.id, { end: o.start + Number(e.target.value) })}>
-                  {[1, 2, 3, 5, 8, 10, 15, 30, 60].map((d) => (
-                    <option key={d} value={d}>{d} s</option>
-                  ))}
-                  {![1, 2, 3, 5, 8, 10, 15, 30, 60].includes(Math.round((o.end - o.start) * 10) / 10) && <option value={String(Math.round((o.end - o.start) * 10) / 10)}>{(o.end - o.start).toFixed(1)} s</option>}
-                </select>
-                <select className="h-7 rounded border bg-background px-1 text-xs" value={o.anim} onChange={(e) => patch(o.id, { anim: e.target.value as OverlayAnim })}>
-                  {anims.map(([v, l]) => (
-                    <option key={v} value={v}>{l}</option>
-                  ))}
-                </select>
-                {o.kind === 'text' && (
-                  <select className="h-7 rounded border bg-background px-1 text-xs" value={o.style} onChange={(e) => patch(o.id, { style: e.target.value as TextStyleId })}>
-                    {TEXT_STYLE_IDS.map((id) => (
-                      <option key={id} value={id}>{t(`ov.s.${id}`, TEXT_STYLES[id].name)}</option>
-                    ))}
-                  </select>
-                )}
-                <Slider className="w-24" label="" min={0.2} max={1} step={0.05} value={o.opacity} onChange={(v) => patch(o.id, { opacity: v })} format={(v) => `${Math.round(v * 100)}%`} />
-                <div className="flex-1" />
-                <button className="rounded p-1 hover:bg-accent" onClick={() => save(list.filter((x) => x.id !== o.id))} title={t('ov.remove', 'Remove')}>
-                  <Trash2 className="size-3.5" />
-                </button>
-              </div>
-            ))}
+            {[...list].sort((a, b) => a.start - b.start).map(rowFor)}
           </div>
         )}
         <div className="mt-4 flex justify-end">
