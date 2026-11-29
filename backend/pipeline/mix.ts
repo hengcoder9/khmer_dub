@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import type { Range } from '../../shared/types'
 import { dubOnExpr } from '../../shared/ranges'
 import { join } from 'node:path'
@@ -129,17 +129,36 @@ export async function mix(p: MixPayload, ctx: JobCtx): Promise<{ dub: string; mi
     mixInputs.push('[bgm]')
   }
 
+  // loudness: measured while mixing (EBU R128), then one gain + a peak limiter to -14 LUFS. loudnorm's dynamic mode
+  // upsampled everything to 192 kHz and took 58 of 62 s on a 51-min episode; this is ~8 s and lands closer to -14
   filters.push(
-    `${mixInputs.join('')}amix=inputs=${mixInputs.length}:normalize=0:duration=first,alimiter=limit=0.95,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[out]`
+    `${mixInputs.join('')}amix=inputs=${mixInputs.length}:normalize=0:duration=first,alimiter=limit=0.95,asplit=2[out][meas]`,
+    '[meas]ebur128=framelog=quiet[m2]',
+    '[m2]anullsink'
   )
 
   ctx.progress(55, 'Mixing and ducking')
   // a graph file: one fade term per dub line would overflow the Windows command line on long episodes
   writeFileSync(join(p.epDir, 'mix_graph.txt'), filters.join(';\n'), 'utf8')
+  const raw = join(p.epDir, 'mix_raw.wav')
   const r = await runFfmpeg(
-    ['-y', ...inputs, '-/filter_complex', 'mix_graph.txt', '-map', '[out]', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', out, '-progress', 'pipe:1', '-nostats'],
-    { cwd: p.epDir, durationSec: p.durationSec, signal: ctx.signal, onProgress: (pct) => ctx.progress(55 + pct * 0.45, 'Mixing and ducking') }
+    ['-y', ...inputs, '-/filter_complex', 'mix_graph.txt', '-map', '[out]', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', raw, '-progress', 'pipe:1', '-nostats'],
+    { cwd: p.epDir, durationSec: p.durationSec, signal: ctx.signal, onProgress: (pct) => ctx.progress(55 + pct * 0.35, 'Mixing and ducking') }
   )
   if (r.code !== 0) throw ffFail('Mix', r.stderr)
+  const gain = loudnessGain(r.stderr)
+  ctx.progress(92, 'Setting the loudness')
+  const r2 = await runFfmpeg(['-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,alimiter=limit=0.75:level=disabled`, '-c:a', 'pcm_s16le', out], { signal: ctx.signal })
+  rmSync(raw, { force: true })
+  if (r2.code !== 0) throw ffFail('Loudness', r2.stderr)
   return { dub, mix: out }
+}
+
+/** Gain (dB) to bring the measured integrated loudness to -14 LUFS (YouTube / Facebook / TikTok level). */
+export function loudnessGain(ffmpegLog: string, target = -14): number {
+  const m = /Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+|-inf)\s*LUFS/.exec(ffmpegLog)
+  const i = m && m[1] !== '-inf' ? Number(m[1]) : NaN
+  // silence / no reading: leave it as it is
+  if (!Number.isFinite(i) || i < -60) return 0
+  return Math.max(-20, Math.min(20, target - i))
 }

@@ -128,6 +128,42 @@ export function layoutClips<C extends TClip>(clips: C[]): Placed<C>[] {
   return out
 }
 
+/**
+ * The clips that make up output time [a, b), cut at the window edges (parallel export renders each window alone).
+ * Hard cuts only — a transition overlaps two clips, so windows are not used then.
+ */
+export function clipsInWindow<C extends TClip>(clips: C[], a: number, b: number, fps = 0): Array<C & { ptsFrom?: number }> {
+  const out: Array<C & { ptsFrom?: number }> = []
+  for (const p of layoutClips(clips)) {
+    const sp = clipSpeed(p.clip)
+    const s = Math.max(a, p.outStart)
+    const e = Math.min(b, p.outStart + p.outLen)
+    if (e - s <= 1e-6) continue
+    // a cut inside a clip: in one render the clip's frames sit on its own grid (first frame at or after its start);
+    // shift the cut by the same phase and time the frames from it, so every frame lands where one render puts it
+    const phase = fps > 0 ? Math.ceil(p.clip.start * fps - 1e-6) / fps - p.clip.start : 0
+    const cutIn = s > p.outStart + 1e-6
+    const cutOut = e < p.outStart + p.outLen - 1e-6
+    const start = p.clip.start + (s - p.outStart) * sp + (cutIn ? phase : 0)
+    const end = p.clip.start + (e - p.outStart) * sp + (cutOut ? phase : 0)
+    out.push({ ...p.clip, start: r6(start), end: r6(end), ...(cutIn ? { ptsFrom: r6(start) } : {}) })
+  }
+  return out
+}
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6
+
+/**
+ * Parallel export windows: the output cut into 2–4 equal parts on frame boundaries (one ffmpeg each; the filters
+ * run on one core per process, so parts render side by side). Short videos stay one part.
+ */
+export function renderWindows(outDur: number, fps: number, cores: number): Array<{ start: number; end: number }> {
+  const n = outDur < 240 || cores < 4 ? 1 : Math.max(2, Math.min(4, Math.floor(outDur / 120), Math.floor(cores / 2)))
+  if (n === 1) return [{ start: 0, end: outDur }]
+  const f = fps > 0 ? fps : 30
+  const edges = Array.from({ length: n + 1 }, (_, k) => (k === n ? outDur : Math.round(((outDur * k) / n) * f) / f))
+  return edges.slice(0, -1).map((s, k) => ({ start: s, end: edges[k + 1] }))
+}
+
 /** Length of the edited output. */
 export function outputDuration(clips: TClip[]): number {
   const l = layoutClips(clips)

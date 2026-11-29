@@ -2,9 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, u
 import { join } from 'node:path'
 import type { AdsSettings, AdVideo, Aspect, CaptionStyle, Clip, SubCover, Watermark } from '../../shared/types'
 import { bannerEnable, bannersOn, bannerXY, mapCuesThroughAds, planAds, videoAdsOn, type AdPlan } from '../../shared/ads'
-import { stickerGraph, stickerInput, textOverlayAss, withOverlayText, type Overlay, type StickerOverlay, type TextOverlay } from '../../shared/overlays'
+import { isGif, isVideo, stickerGraph, stickerInput, textOverlayAss, withOverlayText, type Overlay, type StickerOverlay, type TextOverlay } from '../../shared/overlays'
 import { serializeSrt, serializeVtt, type Cue } from '../../shared/srt'
-import { clipSpeed, layoutClips, mapCuesToOutput, outputDuration, outputSize, transitionDur } from '../../shared/ranges'
+import { clipSpeed, clipsInWindow, layoutClips, mapCuesToOutput, outputDuration, outputSize, renderWindows, transitionDur } from '../../shared/ranges'
 import { toAss, withHook } from '../../shared/captions'
 import { hasWmText, withWatermarkText, wmLogoPulse, wmOverlayXY } from '../../shared/watermark'
 import { coverGraph, coverOn } from '../../shared/subcover'
@@ -14,7 +14,8 @@ import { metaText, type UploadMeta } from './aicreate'
 import { detectEncoder } from '../lib/checks'
 import { copyFontsTo } from '../lib/fonts'
 import { ffFail } from './extract'
-import type { JobCtx } from '../queue'
+import { CanceledError, type JobCtx } from '../queue'
+import { cpus } from 'node:os'
 
 export interface ExportPayload {
   videoPath: string
@@ -57,6 +58,8 @@ export interface ExportPayload {
   ads?: AdsSettings
   /** stickers and styled text (source time, output-frame positions) */
   overlays?: Overlay[]
+  /** false = always one ffmpeg (no parallel windows) */
+  parallel?: boolean
 }
 
 /** ffmpeg overlay position for a watermark corner (m = margin in px). */
@@ -75,7 +78,7 @@ function atempo(speed: number): string[] {
 }
 
 /** Per-clip video + audio filters (trim, speed, color, volume) and the joins between clips (concat or xfade). */
-export function clipGraph(clips: Clip[], hasAudio: boolean, fps: number, src = '0:V'): string[] {
+export function clipGraph(clips: Array<Clip & { ptsFrom?: number }>, hasAudio: boolean, fps: number, src = '0:V'): string[] {
   const g: string[] = []
   const n = clips.length
   const placed = layoutClips(clips)
@@ -88,8 +91,11 @@ export function clipGraph(clips: Clip[], hasAudio: boolean, fps: number, src = '
     const eq = col && (col.brightness !== 0 || col.contrast !== 1 || col.saturation !== 1)
       ? `,eq=brightness=${col.brightness.toFixed(3)}:contrast=${col.contrast.toFixed(3)}:saturation=${col.saturation.toFixed(3)}`
       : ''
-    const pts = sp === 1 ? 'PTS-STARTPTS' : `(PTS-STARTPTS)/${sp.toFixed(4)}`
-    g.push(`[sv${i}]trim=start=${c.start.toFixed(3)}:end=${c.end.toFixed(3)},setpts=${pts}${eq}${norm}[v${i}]`)
+    // ptsFrom (parallel-export window cut): time the frames from the cut itself, not from the first frame after it
+    const from = c.ptsFrom !== undefined ? `${c.ptsFrom.toFixed(6)}/TB` : 'STARTPTS'
+    const pts = sp === 1 ? `PTS-${from}` : `(PTS-${from})/${sp.toFixed(4)}`
+    const tf = (x: number) => x.toFixed(c.ptsFrom !== undefined ? 6 : 3)
+    g.push(`[sv${i}]trim=start=${tf(c.start)}:end=${tf(c.end)},setpts=${pts}${eq}${norm}[v${i}]`)
   })
   if (hasAudio) {
     // pad first: a clip past the end of a short dub mix would otherwise get no audio and drift out of sync
@@ -135,8 +141,9 @@ async function encoderArgs(pref: 'auto' | 'cpu' = 'auto'): Promise<string[]> {
   const enc = pref === 'cpu' ? 'libx264' : (await detectEncoder()).encoder
   switch (enc) {
     case 'h264_nvenc':
-      // p4: ~13 % faster than p5 at the same quality target (measured, 1080p)
-      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '21', '-b:v', '0']
+      // p1: the NVENC chip was the limit; p1 is 1.8x faster than p4 with the same picture (SSIM 0.9899 vs 0.9903)
+      // and ~13% bigger files (measured on a real 480x854 drama at 720p)
+      return ['-c:v', 'h264_nvenc', '-preset', 'p1', '-rc', 'vbr', '-cq', '21', '-b:v', '0']
     case 'h264_qsv':
       return ['-c:v', 'h264_qsv', '-global_quality', '22']
     case 'h264_amf':
@@ -264,6 +271,17 @@ export async function exportEpisode(p: ExportPayload, ctx: JobCtx): Promise<{ fi
   try { rmSync(work, { recursive: true, force: true }) } catch {}
   mkdirSync(join(work, 'fonts'), { recursive: true })
   copyFontsTo(join(work, 'fonts')) // app fonts + the user's own
+  // still images (logo, banners, image stickers) made at their final size once: a looped image is read and decoded
+  // again for every video frame — a 1254×1254 logo PNG made an 8-min export take 63 s
+  const still = async (src: string, width: number, name: string): Promise<string> => {
+    if (/\.(gif|mp4|mov|webm|mkv|m4v)$/i.test(src)) return src
+    const dest = join(work, name)
+    const r = await runFfmpeg(['-y', '-i', src, '-vf', `scale=${Math.max(2, width)}:-1:flags=lanczos,format=rgba`, '-frames:v', '1', dest], { signal: ctx.signal })
+    return r.code === 0 && existsSync(dest) ? dest : src
+  }
+  const wmPath = wm ? await still(wm.path, even(size.w * Math.min(0.9, Math.max(0.02, wm.size))), 'logo.png') : ''
+  const bannerPaths = await Promise.all(banners.map((b, k) => still(b.path, even(size.w * Math.min(1, Math.max(0.05, b.size))), `banner${k}.png`)))
+  const stickerPaths = await Promise.all(stickers.map(({ o }, k) => still(o.path, even(size.w * Math.min(1, Math.max(0.02, o.w))), `sticker${k}.png`)))
   // what gets burned: the captions (if on) and the hook (if any)
   const capAss = p.burn ? ass : toAss([], p.captions, size.w, size.h, p.captionLang)
   const withH = hook ? withHook(capAss, hook, p.captions.font, size.w, size.h) : capAss
@@ -280,103 +298,202 @@ export async function exportEpisode(p: ExportPayload, ctx: JobCtx): Promise<{ fi
   const burnAss = withOverlayText(withWatermarkText(withH, wmText ?? undefined, size.w, size.h, outDur, p.captions.font, textOffset), textOverlayAss(texts, size.w, size.h, p.captions.font))
   writeFileSync(join(work, 'subs.ass'), burnAss, 'utf8')
 
-  const g: string[] = []
   const n = clips.length
-  // old burned-in subtitles: blurred on the source frames, before any cut / speed / reframe
-  let src = '0:V'
-  if (cover) {
-    g.push(...coverGraph(cover, '0:V', 'vsrc', p.height))
-    src = 'vsrc'
-  }
-  // mirror after the cover (its box is drawn on the unmirrored picture) and before cuts / reframing
-  if (flip) {
-    g.push(`[${src}]${[p.flip?.h ? 'hflip' : '', p.flip?.v ? 'vflip' : ''].filter(Boolean).join(',')}[vflip]`)
-    src = 'vflip'
-  }
-  if (editOn && n > 0) {
-    g.push(...clipGraph(clips, hasAudio, p.fps && p.fps > 0 ? p.fps : 30, src))
-    if (!hasAudio) g.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${outDur.toFixed(3)}[acat]`)
-  } else {
-    g.push(`[${src}]null[vcat]`)
-    if (hasAudio) {
-      g.push('[1:a]apad[acat]') // padded; output length is fixed with -t below
+  const fpsIn = p.fps && p.fps > 0 ? p.fps : 30
+  const { w, h } = size
+  const fi = editOn ? p.edit!.fadeIn : 0
+  const fo = editOn ? p.edit!.fadeOut : 0
+  const af: string[] = []
+  if (fi > 0) af.push(`afade=t=in:st=0:d=${fi}`)
+  if (fo > 0) af.push(`afade=t=out:st=${Math.max(0, outDur - fo).toFixed(3)}:d=${fo}`)
+  const fpsOut = Math.round(fpsIn * 1000) / 1000
+
+  /**
+   * The render graph + its inputs. `part` = one window of the output rendered on its own (parallel export): the
+   * source is seeked to the window, only the clips inside it are used, and timestamps are moved to the real output
+   * time (+t0) so captions, text, fades and logo animations land exactly as in one render — then back to 0.
+   */
+  const renderGraph = (part?: { t0: number; t1: number }) => {
+    const g: string[] = []
+    const audioHere = !part && hasAudio
+    const t0 = part ? part.t0.toFixed(3) : ''
+    let vClips: Array<Clip & { ptsFrom?: number }> = clips
+    let seek = 0
+    let inLen = 0
+    if (part) {
+      const win = clipsInWindow(clips, part.t0, part.t1, fpsIn)
+      // seek a little before the window (the source's own frame grid is kept: timestamps = source time - seek)
+      seek = Math.max(0, Math.floor(Math.min(...win.map((c) => c.start))))
+      inLen = Math.max(...win.map((c) => c.end)) - seek + 0.5
+      vClips = win.map((c) => ({ ...c, start: Math.max(0, c.start - seek), end: c.end - seek, ...(c.ptsFrom !== undefined ? { ptsFrom: c.ptsFrom - seek } : {}) }))
+    } else if (editOn && n > 0) {
+      // one render: start reading at the first clip (video and sound), not at 0:00
+      const s0 = Math.floor(Math.min(...clips.map((c) => c.start)))
+      if (s0 > 0) {
+        seek = s0
+        vClips = clips.map((c) => ({ ...c, start: c.start - s0, end: c.end - s0 }))
+      }
+    }
+    // cuts / speed first: the blur and the mirror below then only touch frames that are in the video (before, a clip
+    // starting 10 min in made every one of those 10 minutes go through the blur first)
+    if (editOn && n > 0) {
+      g.push(...clipGraph(vClips, audioHere, fpsIn, '0:V').map((l) => l.split('[vcat]').join('[vj0]')))
+      if (!part && !hasAudio) g.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${outDur.toFixed(3)}[acat]`)
     } else {
-      g.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${outDur.toFixed(3)}[acat]`)
+      g.push('[0:V]null[vj0]')
+      if (!part) {
+        if (hasAudio) g.push('[1:a]apad[acat]') // padded; output length is fixed with -t below
+        else g.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${outDur.toFixed(3)}[acat]`)
+      }
+    }
+    let src = 'vj0'
+    // a window's frames start at 0: move them to its real output time
+    if (part) {
+      g.push(`[vj0]setpts=PTS+${t0}/TB[vj1]`)
+      src = 'vj1'
+    }
+    // old burned-in subtitles: blurred on the source picture (cuts / speed do not change its geometry), before reframing
+    if (cover) {
+      g.push(...coverGraph(cover, src, 'vsrc', p.height))
+      src = 'vsrc'
+    }
+    // mirror after the cover (its box is drawn on the unmirrored picture) and before reframing
+    if (flip) {
+      g.push(`[${src}]${[p.flip?.h ? 'hflip' : '', p.flip?.v ? 'vflip' : ''].filter(Boolean).join(',')}[vflip]`)
+      src = 'vflip'
+    }
+    g.push(`[${src}]null[vcat]`)
+
+    const mode = editOn ? p.edit!.fitMode : 'crop'
+    const reframe = editOn && p.edit!.aspect !== 'source'
+    if (reframe && mode === 'blur') {
+      g.push('[vcat]split=2[bgs][fgs]')
+      g.push(`[bgs]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},boxblur=20:2[bgb]`)
+      g.push(`[fgs]scale=${w}:${h}:force_original_aspect_ratio=decrease[fgb]`)
+      g.push('[bgb][fgb]overlay=(W-w)/2:(H-h)/2[vr]')
+    } else if (reframe && mode === 'pad') {
+      g.push(`[vcat]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black[vr]`)
+    } else if (reframe) {
+      g.push(`[vcat]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}[vr]`)
+    } else {
+      g.push(`[vcat]scale=${w}:${h}:flags=lanczos[vr]`)
+    }
+
+    const vf: string[] = ['setsar=1']
+    if (fi > 0) vf.push(`fade=t=in:st=0:d=${fi}`)
+    if (fo > 0) vf.push(`fade=t=out:st=${Math.max(0, outDur - fo).toFixed(3)}:d=${fo}`)
+    if (p.burn || hook || wmText || texts.length) vf.push('subtitles=subs.ass:fontsdir=fonts')
+    vf.push('format=yuv420p')
+    let vIn = 'vr'
+    // extra inputs after the video (0) and the audio (1): logo, banners, video ads
+    let nextIn = audioHere ? 2 : 1
+    const wmIdx = wm ? nextIn++ : -1
+    const bannerIdx = banners.map(() => nextIn++)
+    const stickerIdx = stickers.map(() => nextIn++)
+    // stickers first (banners and the logo stay on top of them)
+    stickers.forEach(({ o, wins }, k) => {
+      g.push(...stickerGraph(o, wins, stickerIdx[k], vIn, `vs${k}`, w, h))
+      vIn = `vs${k}`
+    })
+    banners.forEach((b, k) => {
+      const m = Math.round(Math.min(w, h) * Math.max(0, b.margin))
+      const en = bannerEnable(b)
+      g.push(`[${bannerIdx[k]}:v]format=rgba,scale=${even(w * Math.min(1, Math.max(0.05, b.size)))}:-1,colorchannelmixer=aa=${Math.min(1, Math.max(0, b.opacity)).toFixed(3)}[bn${k}]`)
+      g.push(`[${vIn}][bn${k}]overlay=${bannerXY(b.position, m)}:format=auto:shortest=1${en ? `:enable='${en}'` : ''}[vb${k}]`)
+      vIn = `vb${k}`
+    })
+    if (wm) {
+      // logo: scaled to a share of the frame width, faded to its opacity, kept on screen for the whole video
+      const m = Math.round(Math.min(w, h) * Math.max(0, wm.margin))
+      const pulse = wmLogoPulse(wm)
+      // -loop 1 keeps a still logo alive for the whole video, so animations can use t
+      g.push(`[${wmIdx}:v]format=rgba,scale=${even(w * Math.min(0.9, Math.max(0.02, wm.size)))}:-1,colorchannelmixer=aa=${Math.min(1, Math.max(0, wm.opacity)).toFixed(3)}${pulse ? ',' + pulse : ''}[wm]`)
+      g.push(`[${vIn}][wm]overlay=${wmOverlayXY(wm, m)}:format=auto:shortest=1[vw]`)
+      vIn = 'vw'
+    }
+    // a steady frame rate on the real output clock: slowed / sped-up clips give uneven frames, and the encoder's own
+    // conversion then showed every later frame one frame (40 ms) late; parallel parts also need it to be exactly
+    // their length (joining uneven parts drifted 0.04 s per join against the sound)
+    if (adPlan || part || clips.some((c) => clipSpeed(c) !== 1)) vf.push(`fps=${fpsOut}`)
+    // a window goes back to starting at 0, so the parts can be joined one after another
+    if (part) vf.push(`setpts=PTS-${t0}/TB`)
+    g.push(`[${vIn}]${vf.join(',')}[${adPlan ? 'vmain' : 'vout'}]`)
+    if (!part) g.push(`[acat]${[...af, ...(adPlan ? ['aresample=44100', 'aformat=sample_fmts=fltp:channel_layouts=stereo'] : [])].join(',') || 'anull'}[${adPlan ? 'amain' : 'aout'}]`)
+    const adIdx = adVids.map(() => nextIn++)
+    if (adPlan) g.push(...adGraph(adPlan, adVids, adIdx, w, h, fpsOut))
+
+    const ss = seek > 0 ? ['-ss', seek.toFixed(3)] : []
+    const inArgs = ['-y', ...ss, ...(part ? ['-t', inLen.toFixed(3)] : []), '-i', p.videoPath]
+    if (audioHere) inArgs.push(...ss, '-i', audioIn)
+    // still images start at the window's time, like everything else in it
+    const at = part ? ['-itsoffset', t0] : []
+    // always loop the logo: a single still frame + overlay shortest=1 would end the VIDEO after its first frame
+    // (the whole export froze on one picture, and "split into episodes" then had no keyframe to cut at)
+    if (wm) inArgs.push(...at, '-loop', '1', '-framerate', String(Math.round(fpsIn)), '-i', wmPath)
+    // banners: a still image is looped like the logo; a GIF keeps playing its own animation
+    banners.forEach((b, k) => inArgs.push(...(/\.gif$/i.test(b.path) ? ['-ignore_loop', '0'] : [...at, '-loop', '1', '-framerate', String(Math.round(fpsIn))]), '-i', bannerPaths[k]))
+    stickers.forEach(({ o, wins }, k) => inArgs.push(...(part ? at : []), ...stickerInput({ ...o, path: stickerPaths[k] }, wins[0].start, fpsIn)))
+    for (const a of adVids) inArgs.push('-i', a.path)
+    return { g, inArgs }
+  }
+
+  const enc = await encoderArgs(p.encoder)
+
+  // ───────── parallel: windows rendered side by side, audio once, joined without re-encoding ─────────
+  const anyTransition = clips.some((_, i) => transitionDur(clips, i) > 0)
+  const animated = stickers.some(({ o }) => isGif(o.path) || isVideo(o.path)) || banners.some((b) => /\.gif$/i.test(b.path))
+  const windows = p.parallel !== false && !adPlan && !anyTransition && !animated ? renderWindows(outDur, fpsIn, cpus().length) : [{ start: 0, end: outDur }]
+  if (windows.length > 1) {
+    try {
+      await renderParallel(windows, enc)
+      try { rmSync(work, { recursive: true, force: true }) } catch {}
+      if (splitting) return { files: [...(await splitVideo(p, out, cuts, outCues, base, size, ctx)), ...files] }
+      files.unshift(out)
+      return { files }
+    } catch (e) {
+      if (ctx.signal.aborted || e instanceof CanceledError) throw e
+      ctx.log(`Parallel render failed, rendering in one go: ${(e as Error).message.slice(0, 300)}`)
     }
   }
 
-  const { w, h } = size
-  const mode = editOn ? p.edit!.fitMode : 'crop'
-  const reframe = editOn && p.edit!.aspect !== 'source'
-  if (reframe && mode === 'blur') {
-    g.push('[vcat]split=2[bgs][fgs]')
-    g.push(`[bgs]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},boxblur=20:2[bgb]`)
-    g.push(`[fgs]scale=${w}:${h}:force_original_aspect_ratio=decrease[fgb]`)
-    g.push('[bgb][fgb]overlay=(W-w)/2:(H-h)/2[vr]')
-  } else if (reframe && mode === 'pad') {
-    g.push(`[vcat]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black[vr]`)
-  } else if (reframe) {
-    g.push(`[vcat]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}[vr]`)
-  } else {
-    g.push(`[vcat]scale=${w}:${h}:flags=lanczos[vr]`)
+  async function renderParallel(wins: Array<{ start: number; end: number }>, e: string[]) {
+    const done = wins.map(() => 0)
+    const report = () => ctx.progress((95 * done.reduce((s, x) => s + x, 0)) / wins.length, `Rendering ${wins.length} parts at once (${e[1]})`)
+    // the sound for the whole video, once (joining encoded audio pieces would click at every join)
+    const ag: string[] = []
+    if (hasAudio) ag.push(...(editOn && n > 0 ? audioClipGraph(clips) : ['[0:a]apad[acat]']))
+    else ag.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${outDur.toFixed(3)}[acat]`)
+    ag.push(`[acat]${af.join(',') || 'anull'}[aout]`)
+    writeFileSync(join(work, 'agraph.txt'), ag.join(';\n'), 'utf8')
+    const audio = runFfmpeg(['-y', ...(hasAudio ? ['-i', audioIn] : []), '-/filter_complex', 'agraph.txt', '-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-t', outDur.toFixed(3), 'audio.m4a'], { cwd: work, signal: ctx.signal })
+    const videos = wins.map(async (win, k) => {
+      const { g, inArgs } = renderGraph({ t0: win.start, t1: win.end })
+      writeFileSync(join(work, `graph${k}.txt`), g.join(';\n'), 'utf8')
+      const len = win.end - win.start
+      const keys = cuts.filter((c) => c > win.start + 0.001 && c < win.end - 0.001).map((c) => (c - win.start).toFixed(3))
+      const r = await runFfmpeg(
+        [...inArgs, '-/filter_complex', `graph${k}.txt`, '-map', '[vout]', ...e, ...(keys.length ? ['-force_key_frames', keys.join(',')] : []), '-an', '-t', len.toFixed(3), `part${k}.mp4`, '-progress', 'pipe:1', '-nostats'],
+        { cwd: work, durationSec: len, signal: ctx.signal, onProgress: (pct) => ((done[k] = pct / 100), report()) }
+      )
+      if (r.code !== 0) throw ffFail(`Render part ${k + 1}`, r.stderr)
+    })
+    const results = await Promise.allSettled([...videos, audio.then((r) => { if (r.code !== 0) throw ffFail('Audio', r.stderr) })])
+    const bad = results.find((x) => x.status === 'rejected') as PromiseRejectedResult | undefined
+    if (bad) throw bad.reason
+    ctx.throwIfCanceled()
+    ctx.progress(96, 'Joining the parts')
+    writeFileSync(join(work, 'parts.txt'), wins.map((_, k) => `file 'part${k}.mp4'`).join('\n') + '\n', 'utf8')
+    const r = await runFfmpeg(
+      ['-y', '-f', 'concat', '-safe', '0', '-i', 'parts.txt', '-i', 'audio.m4a', '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', finalDur.toFixed(3), '-movflags', '+faststart', out],
+      { cwd: work, signal: ctx.signal }
+    )
+    if (r.code !== 0 || !existsSync(out)) throw ffFail('Join', r.stderr)
   }
 
-  const vf: string[] = ['setsar=1']
-  const af: string[] = []
-  const fi = editOn ? p.edit!.fadeIn : 0
-  const fo = editOn ? p.edit!.fadeOut : 0
-  if (fi > 0) vf.push(`fade=t=in:st=0:d=${fi}`), af.push(`afade=t=in:st=0:d=${fi}`)
-  if (fo > 0) vf.push(`fade=t=out:st=${Math.max(0, outDur - fo).toFixed(3)}:d=${fo}`), af.push(`afade=t=out:st=${Math.max(0, outDur - fo).toFixed(3)}:d=${fo}`)
-  if (p.burn || hook || wmText || texts.length) vf.push('subtitles=subs.ass:fontsdir=fonts')
-  vf.push('format=yuv420p')
-  let vIn = 'vr'
-  // extra inputs after the video (0) and the audio (1): logo, banners, video ads
-  let nextIn = hasAudio ? 2 : 1
-  const wmIdx = wm ? nextIn++ : -1
-  const bannerIdx = banners.map(() => nextIn++)
-  const stickerIdx = stickers.map(() => nextIn++)
-  // stickers first (banners and the logo stay on top of them)
-  stickers.forEach(({ o, wins }, k) => {
-    g.push(...stickerGraph(o, wins, stickerIdx[k], vIn, `vs${k}`, w, h))
-    vIn = `vs${k}`
-  })
-  banners.forEach((b, k) => {
-    const m = Math.round(Math.min(w, h) * Math.max(0, b.margin))
-    const en = bannerEnable(b)
-    g.push(`[${bannerIdx[k]}:v]format=rgba,scale=${even(w * Math.min(1, Math.max(0.05, b.size)))}:-1,colorchannelmixer=aa=${Math.min(1, Math.max(0, b.opacity)).toFixed(3)}[bn${k}]`)
-    g.push(`[${vIn}][bn${k}]overlay=${bannerXY(b.position, m)}:format=auto:shortest=1${en ? `:enable='${en}'` : ''}[vb${k}]`)
-    vIn = `vb${k}`
-  })
-  if (wm) {
-    // logo: scaled to a share of the frame width, faded to its opacity, kept on screen for the whole video
-    const wi = wmIdx
-    const m = Math.round(Math.min(w, h) * Math.max(0, wm.margin))
-    const pulse = wmLogoPulse(wm)
-    // -loop 1 keeps a still logo alive for the whole video, so animations can use t
-    g.push(`[${wi}:v]format=rgba,scale=${even(w * Math.min(0.9, Math.max(0.02, wm.size)))}:-1,colorchannelmixer=aa=${Math.min(1, Math.max(0, wm.opacity)).toFixed(3)}${pulse ? ',' + pulse : ''}[wm]`)
-    g.push(`[${vIn}][wm]overlay=${wmOverlayXY(wm, m)}:format=auto:shortest=1[vw]`)
-    vIn = 'vw'
-  }
-  const fpsOut = Math.round((p.fps && p.fps > 0 ? p.fps : 30) * 1000) / 1000
-  if (adPlan) vf.push(`fps=${fpsOut}`)
-  g.push(`[${vIn}]${vf.join(',')}[${adPlan ? 'vmain' : 'vout'}]`)
-  g.push(`[acat]${[...af, ...(adPlan ? ['aresample=44100', 'aformat=sample_fmts=fltp:channel_layouts=stereo'] : [])].join(',') || 'anull'}[${adPlan ? 'amain' : 'aout'}]`)
-  const adIdx = adVids.map(() => nextIn++)
-  if (adPlan) g.push(...adGraph(adPlan, adVids, adIdx, w, h, fpsOut))
+  // ───────── one ffmpeg for everything ─────────
+  const { g, inArgs } = renderGraph()
   writeFileSync(join(work, 'graph.txt'), g.join(';\n'), 'utf8')
-
-  const enc = await encoderArgs(p.encoder)
   ctx.progress(1, `Rendering ${n} clip${n === 1 ? '' : 's'} (${enc[1]})`)
-  const inArgs = ['-y', '-i', p.videoPath]
-  if (hasAudio) inArgs.push('-i', audioIn)
-  // always loop the logo: a single still frame + overlay shortest=1 would end the VIDEO after its first frame
-  // (the whole export froze on one picture, and "split into episodes" then had no keyframe to cut at)
-  if (wm) inArgs.push('-loop', '1', '-framerate', String(Math.round(p.fps && p.fps > 0 ? p.fps : 30)), '-i', wm.path)
-  // banners: a still image is looped like the logo; a GIF keeps playing its own animation
-  for (const b of banners)
-    inArgs.push(...(/\.gif$/i.test(b.path) ? ['-ignore_loop', '0'] : ['-loop', '1', '-framerate', String(Math.round(p.fps && p.fps > 0 ? p.fps : 30))]), '-i', b.path)
-  for (const { o, wins } of stickers) inArgs.push(...stickerInput(o, wins[0].start, p.fps && p.fps > 0 ? p.fps : 30))
-  for (const a of adVids) inArgs.push('-i', a.path)
   const build = (e: string[]) => [
     ...inArgs,
     '-/filter_complex', 'graph.txt',
@@ -404,6 +521,18 @@ export async function exportEpisode(p: ExportPayload, ctx: JobCtx): Promise<{ fi
   if (splitting) return { files: [...(await splitVideo(p, out, cuts, outCues, base, size, ctx)), ...files] }
   files.unshift(out)
   return { files }
+}
+
+/** The audio half of clipGraph (trim, speed, volume per clip, hard cuts) for the separate audio pass: [0:a] → [acat]. */
+export function audioClipGraph(clips: Clip[]): string[] {
+  const n = clips.length
+  const g = [`[0:a]apad,asplit=${n}${clips.map((_, i) => `[sa${i}]`).join('')}`]
+  clips.forEach((c, i) => {
+    const fx = [...atempo(clipSpeed(c)), ...(c.volume !== undefined && c.volume !== 1 ? [`volume=${c.volume.toFixed(3)}`] : [])]
+    g.push(`[sa${i}]atrim=start=${c.start.toFixed(3)}:end=${c.end.toFixed(3)},asetpts=PTS-STARTPTS${fx.length ? ',' + fx.join(',') : ''}[a${i}]`)
+  })
+  g.push(`${clips.map((_, i) => `[a${i}]`).join('')}concat=n=${n}:v=0:a=1[acat]`)
+  return g
 }
 
 /**
