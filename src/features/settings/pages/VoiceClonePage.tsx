@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { LanePlan } from '@shared/lanes'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Download, FileAudio, HeartPulse, Loader2, Play, Plus, Trash2 } from 'lucide-react'
@@ -31,11 +32,18 @@ export function VoiceClonePage() {
     reloadVoices().catch(() => {})
   }, [])
 
+  const [plan, setPlan] = useState<LanePlan | null>(null)
   const applyConfig = (patch: Partial<typeof s>) => {
     s.set(patch)
     const n = { ...useSettings.getState(), ...patch }
-    post('/engines/config', { cloneLanes: n.cloneLanes, clone: { engine: n.cloneEngine, model: n.cloneModel, ckptFile: n.cloneCkpt || undefined, vocabFile: n.cloneVocab || undefined } }).catch(() => {})
+    post<{ clone?: LanePlan }>('/engines/config', { cloneLanes: n.cloneLanes, clone: { engine: n.cloneEngine, model: n.cloneModel, ckptFile: n.cloneCkpt || undefined, vocabFile: n.cloneVocab || undefined } })
+      .then((r) => setPlan(r.clone ?? null))
+      .catch(() => {})
   }
+  // what is running now (reading only: re-applying would restart the clone workers mid-job)
+  useEffect(() => {
+    api<LanePlan>('/engines/clone/plan').then(setPlan).catch(() => {})
+  }, [])
 
   const check = async () => {
     setChecking(true)
@@ -130,7 +138,17 @@ export function VoiceClonePage() {
         </Field>
         <Field
           label={t('clone.lanes', 'Parallel GPU workers (lanes)')}
-          hint={s.cloneEngine === 'voxcpm2' && s.cloneLanes > 1 ? t('clone.lanesVox', 'Each VoxCPM2 lane needs ~8 GB of VRAM') : undefined}
+          hint={
+            plan && plan.used < plan.requested
+              ? t('clone.lanesCapped', 'Running {{used}} — this PC holds {{limit}} at once ({{why}}). More would spill into system RAM and make every line slower.', {
+                  used: plan.used,
+                  limit: plan.limit,
+                  why: plan.reason === 'ram' ? t('clone.whyRam', 'not enough RAM') : plan.reason === 'cpu' ? t('clone.whyCpu', 'no NVIDIA graphics card') : t('clone.whyVram', 'graphics card memory')
+                })
+              : s.cloneEngine === 'voxcpm2' && s.cloneLanes > 1
+                ? t('clone.lanesVox', 'Each VoxCPM2 lane needs ~8 GB of VRAM')
+                : undefined
+          }
         >
           <Slider min={1} max={4} step={1} value={s.cloneLanes} onChange={(v) => applyConfig({ cloneLanes: v })} />
         </Field>

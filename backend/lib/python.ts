@@ -1,6 +1,7 @@
 // Python worker lifecycle: start lazily, health-check, run jobs with progress polling, kill on exit.
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { planCloneLanes, type LanePlan } from '../../shared/lanes'
 import { createServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
@@ -202,7 +203,15 @@ export type CloneEngine = 'voxcpm2' | 'f5'
 let cloneEngine: CloneEngine = 'f5'
 export const currentCloneEngine = () => cloneEngine
 
-export function setCloneLanes(n: number, ckpt?: { engine?: CloneEngine; model?: string; ckptFile?: string; vocabFile?: string }) {
+let lanePlan: LanePlan = { requested: 1, used: 1, limit: 1 }
+/** lanes asked for vs. lanes running (capped to what the graphics card and RAM hold) */
+export const cloneLanePlan = () => lanePlan
+
+/**
+ * Start `n` clone lanes — at most as many as this PC holds (`hw`: total VRAM / RAM). Three VoxCPM2 lanes on an 8 GB card
+ * filled the VRAM and 28 GB of RAM and made every line crawl: one lane there is the fastest.
+ */
+export function setCloneLanes(n: number, ckpt?: { engine?: CloneEngine; model?: string; ckptFile?: string; vocabFile?: string }, hw?: { vramMiB: number; ramGB: number }) {
   cloneEngine = ckpt?.engine === 'voxcpm2' ? 'voxcpm2' : 'f5'
   const args = ['--engine', cloneEngine]
   if (cloneEngine === 'f5') {
@@ -210,8 +219,10 @@ export function setCloneLanes(n: number, ckpt?: { engine?: CloneEngine; model?: 
     if (ckpt?.ckptFile) args.push('--ckpt', ckpt.ckptFile)
     if (ckpt?.vocabFile) args.push('--vocab', ckpt.vocabFile)
   }
+  lanePlan = planCloneLanes(n, cloneEngine, hw?.vramMiB ?? 0, hw?.ramGB ?? 0)
+  if (!hw) lanePlan = { requested: lanePlan.requested, used: 1, limit: 1 }
   cloneLanes.forEach((w) => w.stop())
-  cloneLanes = Array.from({ length: Math.max(1, Math.min(4, n)) }, (_, i) => new PyWorker(`clone-${i + 1}`, 'clone_worker.py', args))
+  cloneLanes = Array.from({ length: lanePlan.used }, (_, i) => new PyWorker(`clone-${i + 1}`, 'clone_worker.py', args))
 }
 setCloneLanes(1)
 export const nextCloneLane = () => cloneLanes[laneCursor++ % cloneLanes.length]

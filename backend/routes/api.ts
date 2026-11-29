@@ -7,7 +7,9 @@ import { subscribe } from '../lib/events'
 import { keyPool, type Provider, type RouteMode } from '../lib/keys'
 import { configureGateway, gatewayState, type GatewayConfig } from '../lib/gateway'
 import { setLlmConfig, testKey } from '../lib/llm'
-import { setCloneLanes, nextCloneLane } from '../lib/python'
+import { cloneLanePlan, setCloneLanes, nextCloneLane } from '../lib/python'
+import { queryGpu } from './health'
+import { totalmem } from 'node:os'
 import { cacheDir } from '../lib/paths'
 import { allowFile } from '../lib/allow'
 import { fxClip, sfxWav } from '../lib/fxrender'
@@ -138,10 +140,14 @@ export async function apiRoutes(app: FastifyInstance) {
     '/engines/config',
     async (req) => {
       if (req.body.gpuLanes) setGpuLanes(req.body.gpuLanes)
-      if (req.body.cloneLanes || req.body.clone) setCloneLanes(req.body.cloneLanes ?? 1, req.body.clone)
-      return { ok: true }
+      if (req.body.cloneLanes || req.body.clone) {
+        const gpu = await queryGpu().catch(() => null)
+        setCloneLanes(req.body.cloneLanes ?? 1, req.body.clone, { vramMiB: gpu?.memTotal ?? 0, ramGB: totalmem() / 1024 ** 3 })
+      }
+      return { ok: true, clone: cloneLanePlan() }
     }
   )
+  app.get('/engines/clone/plan', async () => cloneLanePlan())
   app.get('/engines/clone/health', async () => nextCloneLane().call('/health', undefined, 120_000))
   // first load of VoxCPM2 downloads the model (~5 GB): allow a long time
   app.post('/engines/clone/warmup', async () => nextCloneLane().call('/warmup', {}, 3_600_000))

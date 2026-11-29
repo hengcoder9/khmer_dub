@@ -32,7 +32,7 @@ function cpuLoad(): number {
 // nvidia-smi is slow-ish (~100 ms); cache for 2 s and remember when there is no NVIDIA GPU
 let gpuCache: { at: number; value: GpuStats | null } | null = null
 let noNvidia = false
-function queryGpu(): Promise<GpuStats | null> {
+export function queryGpu(): Promise<GpuStats | null> {
   if (noNvidia) return Promise.resolve(null)
   if (gpuCache && Date.now() - gpuCache.at < 2000) return Promise.resolve(gpuCache.value)
   return new Promise((resolve) => {
