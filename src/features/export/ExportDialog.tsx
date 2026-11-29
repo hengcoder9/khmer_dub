@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Button } from '@/components/ui/button'
 import { Checkbox, Field, Input, Progress, Select } from '@/components/ui/controls'
 import { useSettings } from '@/store/settings'
-import { outputSize, RESOLUTIONS } from '@shared/ranges'
+import { outputSize, RESOLUTIONS, usefulResolution } from '@shared/ranges'
 import { planParts, SPLIT_MINUTES } from '@shared/split'
 import { useActiveEpisode, useProject, projectsRoot } from '@/store/project'
 import { useJobs } from '@/store/jobs'
@@ -127,7 +127,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 const aspect = ep.edit.enabled && o.applyEdit ? ep.edit.aspect : 'source'
                 const sz = outputSize(aspect, vw, vh, r || undefined)
                 const name = r === 0 ? t('export.resOriginal', 'Original') : r === 2160 ? '2160p (4K)' : `${r}p`
-                const up = r > 0 && vw && vh && r > Math.min(vw, vh) ? ` — ${t('export.upscale', 'upscaled')}` : ''
+                const used = usefulResolution(r || undefined, vw, vh)
+                const up =
+                  r > 0 && used !== undefined && used < r
+                    ? ` — ${t('export.capped', 'same as {{r}}p: your video is only {{src}}p (sharper is not possible, only slower)', { r: used, src: Math.min(vw, vh) })}`
+                    : r > 0 && vw && vh && r > Math.min(vw, vh)
+                      ? ` — ${t('export.upscale', 'upscaled')}`
+                      : ''
                 return { value: String(r), label: `${name}  ·  ${sz.w}×${sz.h}${up}` }
               })}
             />

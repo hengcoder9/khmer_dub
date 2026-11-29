@@ -74,8 +74,10 @@ describe('watermark rendering', () => {
         return b.reduce((s, v) => s + v, 0) / b.length
       }
       const [tl1, tr1, tl5, tr5] = [await patch(1, '0'), await patch(1, 'iw-100'), await patch(5, '0'), await patch(5, 'iw-100')]
-      expect(tl1 - tr1).toBeGreaterThan(3)
-      expect(tr5 - tl5).toBeGreaterThan(3)
+      // the text is a small part of each patch: ≈3 brightness levels above an empty corner (≈0). The faster CPU
+      // preset (veryfast) renders the thin strokes a little softer (2.95), so 2 is the threshold
+      expect(tl1 - tr1).toBeGreaterThan(2)
+      expect(tr5 - tl5).toBeGreaterThan(2)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

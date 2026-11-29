@@ -287,7 +287,20 @@ export const RESOLUTIONS = [0, 720, 1080, 1440, 2160] as const
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2)
 
 /** Pixel size of the export for a format (aspect) and an optional resolution (short side in px). */
-export function outputSize(aspect: Aspect, w: number, h: number, res?: number): { w: number; h: number } {
+/**
+ * The resolution worth rendering: at most 2× the source's short side (and never forced below 720p), rounded down to
+ * a standard size. A 480×854 video exported "4K" took 21 min for 51 min of video (25 s per minute, 70 MB/min) with no
+ * extra detail; at 720p it is 3 s per minute. 1080p → 4K (the YouTube quality trick) is still allowed.
+ */
+export function usefulResolution(res: number | undefined, w: number, h: number): number | undefined {
+  if (!res || !w || !h) return res
+  const cap = Math.max(720, 2 * Math.min(w, h))
+  const best = [...RESOLUTIONS].filter((r) => r > 0 && r <= cap).pop() ?? 720
+  return Math.min(res, best)
+}
+
+export function outputSize(aspect: Aspect, w: number, h: number, resIn?: number): { w: number; h: number } {
+  const res = usefulResolution(resIn, w, h)
   if (aspect === 'source' || !w || !h) {
     if (!res || !w || !h) return { w: even(w || 1280), h: even(h || 720) }
     const k = res / Math.min(w, h)

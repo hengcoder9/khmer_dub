@@ -344,8 +344,9 @@ function QuickTools({ ep, setEdit }: { ep: Episode; setEdit: SetEdit }) {
 // ───────── text-based cutting ─────────
 function Transcript({ ep, setEdit }: { ep: Episode; setEdit: SetEdit }) {
   const { t } = useTranslation()
-  const time = useUi((s) => s.time)
   const segs = useMemo(() => sortSegments(ep.segments), [ep.segments])
+  // only the playing line's index: no re-render of the whole transcript every frame
+  const nowIdx = useUi((st) => segs.findIndex((s) => st.time >= s.start && st.time < s.end))
   const removed = useMemo(() => removedLineIds(segs, ep.edit.removed), [segs, ep.edit.removed])
   const [last, setLast] = useState<number | null>(null)
 
@@ -371,7 +372,7 @@ function Transcript({ ep, setEdit }: { ep: Episode; setEdit: SetEdit }) {
         <div className="max-h-[420px] overflow-y-auto leading-7">
           {segs.map((s, i) => {
             const cut = removed.has(s.id)
-            const now = time >= s.start && time < s.end
+            const now = i === nowIdx
             return (
               <span key={s.id} className="group">
                 <span
@@ -403,16 +404,16 @@ function ClipThumb({ path, t: at }: { path: string; t: number }) {
 
 function ClipList({ ep, setEdit }: { ep: Episode; setEdit: SetEdit }) {
   const { t } = useTranslation()
-  const time = useUi((s) => s.time)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const base = ep.edit.clips.length ? ep.edit.clips : fullClip(ep.durationSec)
+  const activeIdx = useUi((st) => base.findIndex((c) => st.time >= c.start && st.time < c.end))
 
   return (
     <Section
       icon={Clapperboard}
       title={t('editor.clips', 'Clips')}
       right={
-        <Button size="sm" variant="outline" onClick={() => setEdit((e) => ({ ...e, clips: splitClipAt(e.clips, time, newClipId()) }))} title={t('editor.splitHint', 'Split the clip under the playhead')}>
+        <Button size="sm" variant="outline" onClick={() => setEdit((e) => ({ ...e, clips: splitClipAt(e.clips, useUi.getState().time, newClipId()) }))} title={t('editor.splitHint', 'Split the clip under the playhead')}>
           <Scissors /> {t('editor.split', 'Split at playhead')}
         </Button>
       }
@@ -421,7 +422,7 @@ function ClipList({ ep, setEdit }: { ep: Episode; setEdit: SetEdit }) {
         {base.map((c, i) => {
           const pieces = effectiveClips({ clips: [c], removed: ep.edit.removed })
           const kept = totalDuration(pieces)
-          const active = time >= c.start && time < c.end
+          const active = i === activeIdx
           return (
             <div
               key={c.id}

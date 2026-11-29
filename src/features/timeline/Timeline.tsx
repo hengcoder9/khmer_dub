@@ -144,7 +144,9 @@ export function Timeline() {
   const settings = useProject((s) => s.project?.settings)
   const selected = useProject((s) => s.selected)
   const zoom = useUi((s) => s.zoom)
-  const time = useUi((s) => s.time)
+  // the playback time changes every frame: read it when needed (buttons) and let only the playhead / clock
+  // subscribe to it, so the tracks do not redraw 30–60 times a second while playing
+  const nowT = () => useUi.getState().time
   const playing = useUi((s) => s.playing)
   const previewEdit = useUi((s) => s.previewEdit)
   const setUi = useUi((s) => s.set)
@@ -180,7 +182,6 @@ export function Timeline() {
     return r ? r.start : null
   }
   const totalW = total * zoom + 40
-  const timeX = at(time)
 
   useEffect(() => {
     const el = scroller.current
@@ -190,13 +191,19 @@ export function Timeline() {
     return () => ro.disconnect()
   }, [])
 
-  // follow playhead
+  // follow playhead (subscribed outside React rendering)
+  const atRef = useRef(at)
+  atRef.current = at
   useEffect(() => {
-    const el = scroller.current
-    if (!el || !playing || timeX === null) return
-    const x = timeX * zoom
-    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = x - 60
-  }, [timeX, zoom, playing])
+    if (!playing) return
+    return useUi.subscribe((st) => {
+      const el = scroller.current
+      const tx = atRef.current(st.time)
+      if (!el || tx === null) return
+      const x = tx * zoom
+      if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = x - 60
+    })
+  }, [zoom, playing])
 
   const onWheel = (e: React.WheelEvent) => {
     if (!e.ctrlKey) return
@@ -329,6 +336,7 @@ export function Timeline() {
 
   const splitAtPlayhead = () => {
     if (!ep) return
+    const time = nowT()
     const s = ep.segments.find((x) => time > x.start + 0.1 && time < x.end - 0.1)
     if (!s) return
     const a = { ...s, end: Math.round(time * 100) / 100, audioPath: undefined }
@@ -343,22 +351,25 @@ export function Timeline() {
   const noClip = () => toast.info(t('tl.noClip', 'Move the playhead onto the video first'))
 
   const splitVideo = () => {
+    const time = nowT()
     const c = clipAt(time)
     if (!c || time - c.start < MIN_CLIP || c.end - time < MIN_CLIP) return noClip()
     editVideo((e) => ({ ...e, clips: splitClipAt(e.clips, time, `c${Date.now().toString(36)}`) }))
   }
   const trimStart = () => {
+    const time = nowT()
     const c = clipAt(time)
     if (!c || time - c.start < MIN_CLIP) return noClip()
     editVideo((e) => ({ ...e, removed: addRemoved(e.removed, { start: c.start, end: time }) }))
   }
   const trimEnd = () => {
+    const time = nowT()
     const c = clipAt(time)
     if (!c || c.end - time < MIN_CLIP) return noClip()
     editVideo((e) => ({ ...e, removed: addRemoved(e.removed, { start: time, end: c.end }) }))
   }
   const deleteClip = () => {
-    const c = vclips.find((x) => x.id === clipSel) ?? clipAt(time)
+    const c = vclips.find((x) => x.id === clipSel) ?? clipAt(nowT())
     if (!c) return noClip()
     if (vclips.length <= 1) return void toast.info(t('tl.lastClip', "Can't delete the whole video — split it first"))
     editVideo((e) => ({ ...e, removed: addRemoved(e.removed, { start: c.start, end: c.end }) }))
@@ -506,7 +517,7 @@ export function Timeline() {
           </>
         )}
         <div className="flex-1" />
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">{formatTime(timeX ?? time)}</span>
+        <Clock at={at} />
       </div>
 
       {/* selected video clip: speed / volume / color / transition */}
@@ -688,14 +699,27 @@ export function Timeline() {
               />
             ))}
             {/* playhead */}
-            {timeX !== null && (
-              <div className="pointer-events-none absolute bottom-0 top-0 w-px bg-red-500" style={{ left: timeX * zoom }}>
-                <div className="absolute -left-1 top-0 size-2 rotate-45 bg-red-500" />
-              </div>
-            )}
+            <Playhead at={at} zoom={zoom} />
           </div>
         </div>
       </div>
     </div>
   )
+}
+
+/** the red line: the only part of the timeline that moves every frame */
+function Playhead({ at, zoom }: { at: (s: number) => number | null; zoom: number }) {
+  const x = useUi((s) => at(s.time))
+  if (x === null) return null
+  return (
+    <div className="pointer-events-none absolute bottom-0 top-0 w-px bg-red-500" style={{ left: x * zoom }}>
+      <div className="absolute -left-1 top-0 size-2 rotate-45 bg-red-500" />
+    </div>
+  )
+}
+
+/** current time in the toolbar (to the hundredth: re-renders at most ~100×/s, only this span) */
+function Clock({ at }: { at: (s: number) => number | null }) {
+  const label = useUi((s) => formatTime(at(s.time) ?? s.time))
+  return <span className="font-mono text-xs tabular-nums text-muted-foreground">{label}</span>
 }

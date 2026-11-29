@@ -232,7 +232,6 @@ export function SegmentGrid() {
   const selected = useProject((s) => s.selected)
   const focusId = useProject((s) => s.focusId)
   const editingId = useUi((s) => s.editingId)
-  const time = useUi((s) => s.time)
   const playing = useUi((s) => s.playing)
   const setUi = useUi((s) => s.set)
   const [voices] = useVoices()
@@ -249,7 +248,8 @@ export function SegmentGrid() {
   }, [ep?.segments, filter])
 
   const virt = useVirtualizer({ count: rows.length, getScrollElement: () => parentRef.current, estimateSize: () => ROW_H, overscan: 12 })
-  const playingIdx = useMemo(() => rows.findIndex((s) => time >= s.start && time < s.end), [rows, time])
+  // a number from the store: the grid only re-renders when another line starts playing
+  const playingIdx = useUi((st) => rows.findIndex((s) => st.time >= s.start && st.time < s.end))
 
   // follow playback
   useEffect(() => {

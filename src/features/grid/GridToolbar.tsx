@@ -78,7 +78,6 @@ export function GridToolbar({ filter, setFilter }: { filter: string; setFilter: 
   const project = useProject((s) => s.project)
   const selected = useProject((s) => s.selected)
   const focusId = useProject((s) => s.focusId)
-  const time = useUi((s) => s.time)
   const [findOpen, setFindOpen] = useState(false)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -97,6 +96,7 @@ export function GridToolbar({ filter, setFilter }: { filter: string; setFilter: 
 
   const addLine = () => {
     const segs = sortSegments(ep.segments)
+    const time = useUi.getState().time
     const after = segs.filter((s) => s.start <= time).pop()
     const start = Math.max(time, after && after.end > time ? after.end : time)
     const next = segs.find((s) => s.start > start)
@@ -108,6 +108,7 @@ export function GridToolbar({ filter, setFilter }: { filter: string; setFilter: 
   }
 
   const split = () => {
+    const time = useUi.getState().time
     const s = ep.segments.find((x) => x.id === focusId) ?? ep.segments.find((x) => time > x.start && time < x.end)
     if (!s) return
     const at = time > s.start + 0.1 && time < s.end - 0.1 ? time : (s.start + s.end) / 2
