@@ -139,7 +139,20 @@ async function callGeminiOnce(key: string, o: LlmOptions): Promise<string> {
   return text
 }
 
-async function callOpenAICompat(base: string, label: string, key: string, o: LlmOptions, jsonMode = true): Promise<string> {
+/**
+ * Most output one OpenRouter request may use. Without a limit OpenRouter assumes the model's maximum (65,535) and
+ * refuses accounts whose credit can't cover that, even though a 60-line batch needs far less.
+ */
+export const OPENROUTER_MAX_TOKENS = 12_000
+const MIN_AFFORDABLE_TOKENS = 1000
+
+/** "…but can only afford 16000" → 16000 */
+export function affordableTokens(msg: string): number | null {
+  const m = msg.match(/can only afford\s+([\d,]+)/i)
+  return m ? Number(m[1].replace(/,/g, '')) : null
+}
+
+async function callOpenAICompat(base: string, label: string, key: string, o: LlmOptions, jsonMode = true, maxTokens = base === OPENROUTER ? OPENROUTER_MAX_TOKENS : 0): Promise<string> {
   const content = o.parts.map((p) =>
     'text' in p ? { type: 'text', text: p.text } : { type: 'image_url', image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } }
   )
@@ -158,6 +171,7 @@ async function callOpenAICompat(base: string, label: string, key: string, o: Llm
       model: o.model,
       messages,
       temperature: o.temperature ?? 0.3,
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
       ...((o.schema || o.json) && jsonMode ? { response_format: { type: 'json_object' } } : {})
     }),
     signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000)
@@ -165,13 +179,22 @@ async function callOpenAICompat(base: string, label: string, key: string, o: Llm
   if (!res.ok) {
     const msg = await readError(res)
     // some gateways don't support JSON mode: ask again without it (the prompt already asks for JSON)
-    if (res.status === 400 && jsonMode && (o.schema || o.json) && /response_format|json_object|json mode/i.test(msg)) return callOpenAICompat(base, label, key, o, false)
+    if (res.status === 400 && jsonMode && (o.schema || o.json) && /response_format|json_object|json mode/i.test(msg)) return callOpenAICompat(base, label, key, o, false, maxTokens)
+    if (res.status === 402) {
+      // low balance: ask again for what the account can still pay for, else stop (retrying can't help)
+      const can = affordableTokens(msg)
+      const fit = can === null ? 0 : Math.floor(can * 0.9)
+      if (fit >= MIN_AFFORDABLE_TOKENS && fit < maxTokens) return callOpenAICompat(base, label, key, o, jsonMode, fit)
+      throw new FatalLlmError(`${label} 402: ${msg}\nAdd credit to your ${label} account, or pick a different translator.`)
+    }
     throw new HttpError(res.status, `${label} ${res.status}: ${msg}`)
   }
-  const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }
+  const j = (await res.json()) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; error?: { message?: string } }
   if (j.error) throw new Error(`${label}: ${j.error.message}`)
   const text = j.choices?.[0]?.message?.content ?? ''
   if (!text) throw new Error(`${label} returned no text`)
+  // a cut-off JSON answer would only fail later with a confusing parse error
+  if ((o.schema || o.json) && j.choices?.[0]?.finish_reason === 'length') throw new Error(`${label}: the answer was cut off at ${maxTokens || 'the model'} tokens`)
   return text
 }
 

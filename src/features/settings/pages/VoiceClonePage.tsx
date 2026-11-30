@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import type { LanePlan } from '@shared/lanes'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Download, FileAudio, HeartPulse, Loader2, Play, Plus, Trash2 } from 'lucide-react'
-import type { Gender, Voice } from '@shared/types'
+import { Check, Download, FileAudio, HeartPulse, Loader2, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
+import type { CloneVoice, Gender, Voice } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Select, Slider } from '@/components/ui/controls'
 import { api, mediaUrl, post } from '@/lib/api'
@@ -118,6 +118,40 @@ export function VoiceClonePage() {
     }
   }
 
+  const [editing, setEditing] = useState<CloneVoice | null>(null)
+  const cloneId = (v: Voice) => v.id.replace('clone:', '')
+
+  const startEdit = async (v: Voice) => {
+    try {
+      setEditing(await api<CloneVoice>(`/voices/clone/${cloneId(v)}`))
+    } catch (e) {
+      notify(e)
+    }
+  }
+
+  const saveEdit = async () => {
+    if (!editing) return
+    try {
+      await api(`/voices/clone/${editing.id}`, { method: 'PATCH', body: JSON.stringify({ name: editing.name, gender: editing.gender, refText: editing.refText }) })
+      await reloadVoices()
+      setEditing(null)
+      toast.success(t('clone.saved', 'Voice updated'))
+    } catch (e) {
+      notify(e)
+    }
+  }
+
+  const remove = async (v: Voice) => {
+    if (!confirm(t('clone.deleteConfirm', 'Delete the voice “{{name}}”? This cannot be undone.', { name: v.name }))) return
+    try {
+      await api(`/voices/clone/${cloneId(v)}`, { method: 'DELETE' })
+      if (editing?.id === cloneId(v)) setEditing(null)
+      await reloadVoices()
+    } catch (e) {
+      notify(e)
+    }
+  }
+
   return (
     <div className="flex max-w-2xl flex-col gap-5">
       <p className="text-sm text-muted-foreground">
@@ -211,24 +245,39 @@ export function VoiceClonePage() {
 
       <div className="flex flex-col divide-y rounded-md border">
         {clones.length === 0 && <div className="p-3 text-sm text-muted-foreground">{t('clone.none', 'No cloned voices yet')}</div>}
-        {clones.map((v) => (
-          <div key={v.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-            <span>{v.gender === 'female' ? '♀' : '♂'}</span>
-            <span className="flex-1">{v.name}</span>
-            <button className="rounded p-1 hover:bg-accent" onClick={() => preview(v)}>
-              {busy === v.id ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-            </button>
-            <button
-              className="rounded p-1 hover:bg-accent"
-              onClick={async () => {
-                await api(`/voices/clone/${v.id.replace('clone:', '')}`, { method: 'DELETE' })
-                reloadVoices()
-              }}
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          </div>
-        ))}
+        {clones.map((v) =>
+          editing?.id === cloneId(v) ? (
+            <div key={v.id} className="flex flex-col gap-2 bg-accent/30 p-3 text-sm">
+              <div className="flex gap-2">
+                <Input className="flex-1" autoFocus placeholder={t('clone.name', 'Name')} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && saveEdit()} />
+                <Select className="w-32" value={editing.gender} onChange={(g) => setEditing({ ...editing, gender: g as Gender })} options={[{ value: 'male', label: '♂ Male' }, { value: 'female', label: '♀ Female' }]} />
+              </div>
+              <textarea rows={2} className="rounded-md border bg-background p-2 text-sm" placeholder={t('clone.transcript', 'Exact transcript of the reference clip')} value={editing.refText} onChange={(e) => setEditing({ ...editing, refText: e.target.value })} />
+              <div className="flex gap-2">
+                <Button size="sm" onClick={saveEdit} disabled={!editing.name.trim() || !editing.refText.trim()}>
+                  <Check /> {t('common.save', 'Save')}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
+                  <X /> {t('common.cancel', 'Cancel')}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div key={v.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span>{v.gender === 'female' ? '♀' : '♂'}</span>
+              <span className="flex-1">{v.name}</span>
+              <button className="rounded p-1 hover:bg-accent" title={t('clone.play', 'Play a sample')} onClick={() => preview(v)}>
+                {busy === v.id ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+              </button>
+              <button className="rounded p-1 hover:bg-accent" title={t('clone.edit', 'Edit voice')} onClick={() => startEdit(v)}>
+                <Pencil className="size-3.5" />
+              </button>
+              <button className="rounded p-1 hover:bg-accent hover:text-destructive" title={t('clone.delete', 'Delete voice')} onClick={() => remove(v)}>
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          )
+        )}
       </div>
     </div>
   )

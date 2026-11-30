@@ -1,3 +1,5 @@
+import { timeLeft } from '../../shared/eta'
+import { listJobs } from '../queue'
 import { createHash } from 'node:crypto'
 import { parseVoiceVariant } from '../../shared/cast'
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
@@ -5,7 +7,7 @@ import { join } from 'node:path'
 import { atempoChain, computeFit, edgePitch, edgeRate } from '../../shared/fit'
 import { runFfmpeg } from '../lib/ffmpeg'
 import { readWavInfo } from '../lib/audio'
-import { nextCloneLane, cloneLaneCount } from '../lib/python'
+import { nextCloneLane, cloneLaneCount, aiWorker, torchWorker } from '../lib/python'
 import { edgeSynthBatch } from '../lib/edgeTts'
 import { ffFail } from './extract'
 import { getCloneVoice } from './voices'
@@ -98,8 +100,21 @@ function plan(item: TtsItem, p: TtsPayload, dir: string, speed: number): Gen {
   const text = applyDictionary(item.text, p.dictionary)
   const s = Math.round(speed * fx.rate * 100) / 100
   const pitch = item.pitch + fx.pitch
-  const h = hash(engine, voice, text, s, pitch)
+  // an edited clone transcript changes how the voice speaks, so it must not reuse old audio
+  const rev = engine === 'clone' ? getCloneVoice(voice)?.rev : undefined
+  const h = hash(engine, rev ? `${voice}@${rev}` : voice, text, s, pitch)
   return { id: item.id, engine, voice, text, speed: s, pitch, raw: join(dir, `${h}.${engine === 'edge' ? 'mp3' : 'wav'}`), trimmed: join(dir, `${h}.t.wav`) }
+}
+
+/**
+ * Whisper / Demucs stay loaded after their job and hold graphics memory the clone model needs; on an 8 GB card the
+ * overflow into system RAM makes every line many times slower. Unload them unless another job is working right now.
+ */
+function freeGpuForCloning() {
+  // also covers voice previews, which are not jobs and must not kill a running transcription
+  if (listJobs().some((j) => j.status === 'running' && j.type !== 'tts')) return
+  aiWorker.stop()
+  torchWorker.stop()
 }
 
 /** Generate missing raw files for a batch (edge in one worker job; clone across GPU lanes). */
@@ -109,7 +124,8 @@ async function generate(gens: Gen[], ctx: JobCtx, span: [number, number]): Promi
   const edge = todo.filter((g) => g.engine === 'edge')
   const clone = todo.filter((g) => g.engine === 'clone')
   const [a, b] = span
-  const mid = edge.length && clone.length ? (a + b) / 2 : b
+  // where Edge ends and cloning starts: clone-only must start at `a`, or the bar sits at `b` the whole time
+  const mid = !edge.length ? a : clone.length ? (a + b) / 2 : b
 
   if (edge.length) {
     // native Node client — no Python runtime needed for Edge voices
@@ -122,6 +138,14 @@ async function generate(gens: Gen[], ctx: JobCtx, span: [number, number]): Promi
   }
   if (clone.length) {
     let done = 0
+    let ok = 0
+    let failed = 0
+    // lines kept from an earlier run (after Stop or a restart)
+    const kept = gens.filter((g) => g.engine === 'clone').length - clone.length
+    freeGpuForCloning()
+    // the first line also loads the model, so the time-left estimate starts after it
+    let since = 0
+    ctx.progress(mid, `Voice clone 0/${clone.length}${kept ? ` (${kept} already done)` : ''} · loading the voice`)
     await pMap(clone, cloneLaneCount(), async (g) => {
       ctx.throwIfCanceled()
       const v = getCloneVoice(g.voice)
@@ -131,10 +155,17 @@ async function generate(gens: Gen[], ctx: JobCtx, span: [number, number]): Promi
       }
       try {
         await nextCloneLane().call('/tts', { text: g.text, ref_audio: v.refAudio, ref_text: v.refText, speed: g.speed, out: g.raw }, 900_000)
+        ok++
       } catch (e) {
         errors.set(g.id, (e as Error).message)
+        if (!failed++) ctx.log(`Voice clone failed: ${(e as Error).message}`)
+        // nothing has worked at all (engine broken, out of graphics memory…): say so now, not 1000 lines later
+        if (!ok && failed >= 5) throw new Error(`Voice clone is failing: ${(e as Error).message}`)
       }
-      ctx.progress(mid + ((b - mid) * ++done) / clone.length, `Voice clone ${done}/${clone.length}`)
+      done++
+      since ||= Date.now()
+      const left = timeLeft(Date.now() - since, done - 1, clone.length - done)
+      ctx.progress(mid + ((b - mid) * done) / clone.length, `Voice clone ${done}/${clone.length}${left ? ` · ${left}` : ''}${failed ? ` · ${failed} failed` : ''}`)
     })
   }
   return errors
@@ -164,7 +195,9 @@ export async function tts(p: TtsPayload, ctx: JobCtx): Promise<{ results: TtsRes
   ctx.throwIfCanceled()
 
   const durs = new Map<string, number>()
+  let trimmed = 0
   await pMap(pass1, 4, async (g) => {
+    ctx.progress(55 + (5 * ++trimmed) / pass1.length, 'Trimming silence')
     if (err1.has(g.id)) return
     try {
       durs.set(g.id, await trim(g, ctx.signal))
@@ -195,7 +228,9 @@ export async function tts(p: TtsPayload, ctx: JobCtx): Promise<{ results: TtsRes
   if (regen.length) {
     ctx.progress(60, `Re-generating ${regen.length} fast lines`)
     const err2 = await generate(regen, ctx, [60, 85])
+    let redone = 0
     await pMap(regen, 4, async (g) => {
+      ctx.progress(85 + (3 * ++redone) / regen.length, 'Trimming silence')
       if (err2.has(g.id)) return // keep pass-1 audio and atempo it instead
       try {
         durs.set(g.id, await trim(g, ctx.signal))

@@ -474,6 +474,8 @@ export interface CloneVoice {
   gender: Gender
   refAudio: string
   refText: string
+  /** bumped when the transcript is edited, so cached lines are spoken again */
+  rev?: number
 }
 
 // ───────────────────────── jobs ─────────────────────────

@@ -97,6 +97,23 @@ export async function createCloneVoice(p: { name: string; gender: Gender; refPat
   return voice
 }
 
+/** Rename a cloned voice, change its gender or fix its transcript (the reference clip stays). */
+export function updateCloneVoice(id: string, patch: { name?: string; gender?: Gender; refText?: string }): CloneVoice {
+  if (!/^[\w-]+$/.test(id)) throw new Error('bad id')
+  const file = join(voicesDir, id, 'meta.json')
+  const v = JSON.parse(readFileSync(file, 'utf8')) as CloneVoice
+  const refText = patch.refText?.trim() || v.refText
+  const next: CloneVoice = {
+    ...v,
+    name: patch.name?.trim() || v.name,
+    gender: patch.gender === 'male' || patch.gender === 'female' ? patch.gender : v.gender,
+    refText,
+    rev: refText === v.refText ? v.rev : (v.rev ?? 0) + 1
+  }
+  writeFileSync(file, JSON.stringify(next, null, 2))
+  return next
+}
+
 export function deleteCloneVoice(id: string) {
   if (!/^[\w-]+$/.test(id)) throw new Error('bad id')
   rmSync(join(voicesDir, id), { recursive: true, force: true })

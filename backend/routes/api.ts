@@ -18,7 +18,7 @@ import { shortenLine } from '../pipeline/translate'
 import { planEdit, type AiEditRequest } from '../pipeline/aiedit'
 import { planCreate, thumbPlan, videoPrompt, writeMeta, type CreatorRequest } from '../pipeline/aicreate'
 import { planStory } from '../pipeline/story'
-import { allVoices, createCloneVoice, deleteCloneVoice, edgeVoices } from '../pipeline/voices'
+import { allVoices, createCloneVoice, deleteCloneVoice, edgeVoices, getCloneVoice, updateCloneVoice } from '../pipeline/voices'
 import { previewVoice } from '../pipeline/tts'
 import { cudaInfo, engineStatus, hasNvidia } from '../pipeline/pysetup'
 import { addFont, listFonts, removeFont } from '../lib/fonts'
@@ -96,6 +96,8 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post<{ Body: { name: string; gender: Gender; refPath: string; refText: string; start?: number; duration?: number } }>('/voices/clone', async (req) =>
     createCloneVoice(req.body)
   )
+  app.get<{ Params: { id: string } }>('/voices/clone/:id', async (req, reply) => getCloneVoice(req.params.id) ?? reply.code(404).send({ error: 'Voice not found' }))
+  app.patch<{ Params: { id: string }; Body: { name?: string; gender?: Gender; refText?: string } }>('/voices/clone/:id', async (req) => updateCloneVoice(req.params.id, req.body))
   app.delete<{ Params: { id: string } }>('/voices/clone/:id', async (req) => {
     deleteCloneVoice(req.params.id)
     return { ok: true }

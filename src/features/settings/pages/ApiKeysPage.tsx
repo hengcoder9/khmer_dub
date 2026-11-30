@@ -102,7 +102,7 @@ function KeyList({ provider, keys, setKeys }: { provider: KeyEntry['provider']; 
 }
 
 /** shown even before Test has loaded the key's own list */
-const GEMINI_SUGGESTED = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.8-pro']
+const GEMINI_SUGGESTED = ['gemini-3.8-flash']
 
 export function ApiKeysPage() {
   const { t } = useTranslation()

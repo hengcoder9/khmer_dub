@@ -1335,3 +1335,8 @@ clone.lanesCapped	កំពុងដំណើរការ {{used}} — កុំ
 clone.whyRam	RAM មិនគ្រប់
 clone.whyCpu	គ្មានកាតក្រាហ្វិក NVIDIA
 clone.whyVram	អង្គចងចាំកាតក្រាហ្វិក
+clone.saved	បានកែសំឡេង
+clone.deleteConfirm	លុបសំឡេង “{{name}}”? មិនអាចយកមកវិញបានទេ។
+clone.play	ស្តាប់គំរូ
+clone.edit	កែសំឡេង
+clone.delete	លុបសំឡេង

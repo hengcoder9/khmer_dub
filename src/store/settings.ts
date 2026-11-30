@@ -132,13 +132,15 @@ export const useSettings = create<SettingsState>()(
     // new fields fall back to defaults via the shallow merge; keep whatever was stored
     {
       name: 'kd-settings',
-      version: 4,
+      version: 5,
       migrate: (persisted) => {
         const s = persisted as SettingsState
         // v3: Gemini 1.x/2.x models are closed to new users (404) — move to the current Flash
         if (s && /^gemini-[12]\./.test(s.geminiModel ?? '')) s.geminiModel = 'gemini-3.8-flash'
         // v4: speech/image-only models can't read text or pictures — back to the general Flash
         if (s && /(tts|image|live|embed|audio)/i.test(s.geminiModel ?? '')) s.geminiModel = 'gemini-3.8-flash'
+        // v5: two suggested names that Google does not serve (404)
+        if (s && /^gemini-3.8-(flash-lite|pro)$/.test(s.geminiModel ?? '')) s.geminiModel = 'gemini-3.8-flash'
         return s
       }
     }
