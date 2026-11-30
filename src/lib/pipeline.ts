@@ -229,8 +229,24 @@ export async function importBgm(epId?: string) {
 
 export async function importVoiceTrack(epId?: string) {
   const e = ep(epId)
+  const name = (f: string) => f.split(/[\\/]/).pop()
+  if (e.voiceTrack && confirm(`An imported AI voice is in use: ${name(e.voiceTrack)}\n\nOK = remove it and use the generated voice lines again.\nCancel = choose another file.`)) {
+    updateEpisode(e.id, (x) => ({ ...x, voiceTrack: undefined, stems: { ...x.stems, mix: undefined, dub: undefined } }))
+    toast.success('Imported AI voice removed — the generated lines are used again')
+    return
+  }
   const p = await window.api.openFile({ filters: AUDIO_FILTERS })
   if (!p) return
+  const info = await post<MediaInfo>('/media/probe', { path: p })
+  // a voice sample picked by mistake silently replaced every generated line
+  if (e.durationSec && info.durationSec < e.durationSec * 0.5) {
+    const lines = e.segments.filter((s) => s.audioPath).length
+    const ok = confirm(
+      `This audio is only ${Math.round(info.durationSec)} s long, but the video is ${Math.round(e.durationSec)} s.\n\n` +
+        `"Import AI Voice" is for a voice track of the whole video${lines ? `; it replaces your ${lines} generated lines` : ''}.\nTo copy a voice from a sample, use Voice Clone instead.\n\nImport it anyway?`
+    )
+    if (!ok) return
+  }
   await post('/media/allow', { path: p })
   updateEpisode(e.id, (x) => ({ ...x, voiceTrack: p }))
   toast.success('AI voice track imported — it replaces generated lines in the mix')

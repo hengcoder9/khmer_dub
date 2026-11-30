@@ -57,7 +57,7 @@ export async function mix(p: MixPayload, ctx: JobCtx): Promise<{ dub: string; mi
   let idx = 1
 
   // dub voice chain (+ optional reverb), split for sidechain
-  filters.push(`[0:a]aformat=channel_layouts=stereo,aresample=44100${p.reverb ? ',aecho=0.8:0.6:40|70:0.25|0.18' : ''},asplit=2[dub][sc]`)
+  filters.push(`[0:a]aformat=channel_layouts=stereo,aresample=44100${p.reverb ? ',aecho=0.8:0.6:40|70:0.25|0.18' : ''}${p.durationSec ? `,apad=whole_dur=${p.durationSec.toFixed(3)}` : ''},asplit=2[dub][sc]`)
   const mixInputs = ['[dub]']
 
   // background

@@ -223,7 +223,11 @@ export function VideoPlayer({ fill }: { fill?: boolean } = {}) {
       const speaking = !!dub.current || !!L.voiceTrack
       const duck = speaking && L.settings?.ducking ? Math.pow(10, (L.settings.duckLevelDb ?? -12) / 20) : 1
       if (L.bgPath) follow(L.bgPath, t, L.volume * L.gain * duck, v.playbackRate)
-      else v.volume = Math.min(1, L.volume * L.gain) * duck
+      else {
+        // with a dub, the original sits at the same level as in the export mix (ORIG %)
+        const orig = L.dubSegs.length || L.voiceTrack ? (L.settings?.keepOriginal ? (L.settings.origVolume ?? 0.15) : Math.max(L.settings?.origVolume ?? 0.15, 0.25)) : 1
+        v.volume = Math.min(1, L.volume * L.gain) * orig * duck
+      }
     }
     // stop tracks that are no longer part of the mix (e.g. the dub toggle or Mute Original changed while playing)
     const used = new Set([L.voiceTrack, L.bgPath, L.instAuto].filter(Boolean).map((p) => urls.current.get(p!)))
